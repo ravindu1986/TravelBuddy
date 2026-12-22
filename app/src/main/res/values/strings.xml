@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Travel Buddy</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_add">Add item</string>
+    <string name="cd_export">Export report</string>
+    <string name="cd_weather_refresh">Refresh weather forecast</string>
+    <string name="cd_tour_switcher">Switch or create tour</string>
+</resources>

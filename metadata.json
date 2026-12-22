@@ -1,0 +1,6 @@
+{
+  "name": "Travel Buddy",
+  "description": "Manage multi-day holiday tours with frosted glass aesthetics, split expenses across attendees, track checklists and notes, check destination weather, and export Excel, PNG, and PDF reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

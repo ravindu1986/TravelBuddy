@@ -1,0 +1,838 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.TripDatabase
+import com.example.data.repository.TourPlanningRepository
+import com.example.data.repository.TripRepository
+import com.example.data.repository.WeatherRepository
+import com.example.domain.model.Attendee
+import com.example.domain.model.BudgetEstimateItem
+import com.example.domain.model.CategoryBudget
+import com.example.domain.model.ChecklistItem
+import com.example.domain.model.ChecklistType
+import com.example.domain.model.ContributionRecord
+import com.example.domain.model.ExpenseCategory
+import com.example.domain.model.ExpenseDetail
+import com.example.domain.model.ItineraryItem
+import com.example.domain.model.NoteAccent
+import com.example.domain.model.PlaceWeatherState
+import com.example.domain.model.SplitMode
+import com.example.domain.model.TourFinanceCalculator
+import com.example.domain.model.TourFinancialSummary
+import com.example.domain.model.TourRoutePlan
+import com.example.domain.model.TourSummary
+import com.example.domain.model.TripNote
+import com.example.domain.model.VisitingPlace
+import com.example.util.BudgetReportExporter
+import com.example.util.BudgetReportPayload
+import com.example.util.ExportFormat
+import com.example.util.ReceiptStorageUtil
+import com.example.util.ReminderScheduleResult
+import com.example.util.ReportExporter
+import com.example.util.TourReportPayload
+import com.example.util.TripDateUtil
+import com.example.util.TripReminderScheduler
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+sealed interface ExportUiState {
+    data object Idle : ExportUiState
+    data class Generating(val format: ExportFormat) : ExportUiState
+    data class Ready(val file: File, val format: ExportFormat) : ExportUiState
+    data class SavedToDevice(val format: ExportFormat) : ExportUiState
+    data class Error(val message: String) : ExportUiState
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TripBuddyViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = TripRepository(TripDatabase.getInstance(application).tripDao())
+    private val weatherRepository = WeatherRepository()
+    private val planningRepository = TourPlanningRepository()
+
+    val allTours: StateFlow<List<TourSummary>> = repository.allTours
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _selectedTourId = MutableStateFlow<Long?>(null)
+
+    val activeTour: StateFlow<TourSummary?> = combine(allTours, _selectedTourId) { tours, selectedId ->
+        tours.firstOrNull { it.id == selectedId } ?: tours.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val attendees: StateFlow<List<Attendee>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeAttendees(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val places: StateFlow<List<VisitingPlace>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observePlaces(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val itineraryItems: StateFlow<List<ItineraryItem>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeItineraryItems(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val categoryBudgets: StateFlow<List<CategoryBudget>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeCategoryBudgets(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val budgetEstimateItems: StateFlow<List<BudgetEstimateItem>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeBudgetEstimateItems(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val expenses: StateFlow<List<ExpenseDetail>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeExpenses(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val contributions: StateFlow<List<ContributionRecord>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeContributions(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val checklists: StateFlow<List<ChecklistItem>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeChecklistItems(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val notes: StateFlow<List<TripNote>> = activeTour
+        .flatMapLatest { tour ->
+            if (tour == null) flowOf(emptyList()) else repository.observeNotes(tour.id)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val financialSummary: StateFlow<TourFinancialSummary> = combine(
+        combine(attendees, expenses, contributions) { a, e, c -> Triple(a, e, c) },
+        combine(itineraryItems, categoryBudgets, budgetEstimateItems) { i, cb, bi -> Triple(i, cb, bi) }
+    ) { (att, exp, con), (itin, budgets, bItems) ->
+        TourFinanceCalculator.calculate(att, exp, con, itin, budgets, bItems)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        TourFinancialSummary(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyList(), emptyList(), emptyList(), emptyList())
+    )
+
+    private val _weatherByPlace = MutableStateFlow<Map<Long, PlaceWeatherState>>(emptyMap())
+    val weatherByPlace: StateFlow<Map<Long, PlaceWeatherState>> = _weatherByPlace.asStateFlow()
+
+    private val _placeImages = MutableStateFlow<Map<Long, String>>(emptyMap())
+    val placeImages: StateFlow<Map<Long, String>> = _placeImages.asStateFlow()
+
+    private val _selectedBackdropPlaceId = MutableStateFlow<Long?>(null)
+    val activeBackdropImageUrl: StateFlow<String?> = combine(
+        places,
+        _placeImages,
+        _selectedBackdropPlaceId
+    ) { placeList, imageMap, selectedId ->
+        val targetId = selectedId?.takeIf { id -> placeList.any { it.id == id } }
+            ?: placeList.firstOrNull { imageMap.containsKey(it.id) }?.id
+            ?: placeList.firstOrNull()?.id
+        targetId?.let { imageMap[it] }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _routePlan = MutableStateFlow(TourRoutePlan())
+    val routePlan: StateFlow<TourRoutePlan> = _routePlan.asStateFlow()
+
+    private val fetchedWeatherKeys = mutableMapOf<Long, String>()
+    private val fetchedImageKeys = mutableMapOf<Long, String>()
+    private var lastRouteSignature: String = ""
+
+    private val _exportState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
+    val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
+
+    private val _budgetExportState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
+    val budgetExportState: StateFlow<ExportUiState> = _budgetExportState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            combine(activeTour, places) { tour, placeList ->
+                tour to placeList
+            }.collect { (tour, placeList) ->
+                if (tour == null) {
+                    _weatherByPlace.value = emptyMap()
+                    _placeImages.value = emptyMap()
+                    _routePlan.value = TourRoutePlan()
+                    lastRouteSignature = ""
+                    return@collect
+                }
+                placeList.forEach { place ->
+                    val cacheKey = "${place.id}:${place.name}:${place.startDayOffset}:${place.endDayOffset}:${tour.startDate}"
+                    if (fetchedWeatherKeys[place.id] != cacheKey) {
+                        fetchedWeatherKeys[place.id] = cacheKey
+                        fetchWeatherForPlace(place, tour.startDate)
+                    }
+                    val imgKey = "${place.id}:${place.name}"
+                    if (fetchedImageKeys[place.id] != imgKey) {
+                        fetchedImageKeys[place.id] = imgKey
+                        fetchImageForPlace(place)
+                    }
+                }
+                val routeSig = "${tour.startingPoint}|${tour.endingPoint}||" +
+                    placeList.joinToString("|") { "${it.id}:${it.name}:${it.sortOrder}" }
+                if (routeSig != lastRouteSignature) {
+                    lastRouteSignature = routeSig
+                    computeRoutePlan(placeList, tour.startingPoint, tour.endingPoint)
+                }
+            }
+        }
+    }
+
+    fun selectTour(tourId: Long) {
+        _selectedTourId.value = tourId
+        _selectedBackdropPlaceId.value = null
+        fetchedWeatherKeys.clear()
+        fetchedImageKeys.clear()
+        lastRouteSignature = ""
+    }
+
+    fun selectBackdropPlace(placeId: Long) {
+        _selectedBackdropPlaceId.value = placeId
+    }
+
+    fun refreshAllWeather() {
+        val tour = activeTour.value ?: return
+        fetchedWeatherKeys.clear()
+        places.value.forEach { place ->
+            val cacheKey = "${place.id}:${place.name}:${place.startDayOffset}:${place.endDayOffset}:${tour.startDate}"
+            fetchedWeatherKeys[place.id] = cacheKey
+            fetchWeatherForPlace(place, tour.startDate)
+        }
+    }
+
+    fun refreshRoutePlan() {
+        val tour = activeTour.value
+        computeRoutePlan(places.value, tour?.startingPoint.orEmpty(), tour?.endingPoint.orEmpty())
+    }
+
+    private fun computeRoutePlan(
+        placeList: List<VisitingPlace>,
+        startingPoint: String = "",
+        endingPoint: String = ""
+    ) {
+        val cleanStart = startingPoint.trim()
+        val cleanEnd = endingPoint.trim()
+        val initialNodes = TourPlanningRepository.buildRouteSequence(
+            places = placeList,
+            startingPoint = cleanStart,
+            endingPoint = cleanEnd,
+            tourId = placeList.firstOrNull()?.tourId ?: 0L
+        )
+        if (initialNodes.isEmpty()) {
+            _routePlan.value = TourRoutePlan(
+                startingPoint = cleanStart,
+                endingPoint = cleanEnd,
+                hasExplicitStart = cleanStart.isNotBlank(),
+                hasExplicitEnd = cleanEnd.isNotBlank()
+            )
+            return
+        }
+        _routePlan.value = _routePlan.value.copy(
+            orderedPlaces = initialNodes,
+            isLoading = true,
+            errorMessage = null,
+            startingPoint = cleanStart,
+            endingPoint = cleanEnd,
+            hasExplicitStart = cleanStart.isNotBlank(),
+            hasExplicitEnd = cleanEnd.isNotBlank()
+        )
+        viewModelScope.launch {
+            _routePlan.value = planningRepository.buildRoutePlan(placeList, cleanStart, cleanEnd)
+        }
+    }
+
+    fun applyOptimizedRoute() {
+        val optimized = _routePlan.value.optimizedPlaces
+        if (optimized.size < 2) return
+        viewModelScope.launch {
+            repository.reorderPlaces(optimized)
+        }
+    }
+
+    fun movePlace(placeId: Long, delta: Int) {
+        val current = places.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == placeId }
+        if (idx == -1) return
+        val newIdx = (idx + delta).coerceIn(0, current.lastIndex)
+        if (newIdx == idx) return
+        val moved = current.removeAt(idx)
+        current.add(newIdx, moved)
+        viewModelScope.launch {
+            repository.reorderPlaces(current)
+        }
+    }
+
+    fun buildShareRouteText(tour: TourSummary, plan: TourRoutePlan): String {
+        return buildString {
+            appendLine("${tour.name} — Route Plan")
+            appendLine(TripDateUtil.formatDateRange(tour.startDate, tour.endDate))
+            appendLine()
+            plan.orderedPlaces.forEachIndexed { idx, p ->
+                val roleTag = when (p.id) {
+                    TourPlanningRepository.STARTING_POINT_ID -> " (Start)"
+                    TourPlanningRepository.ENDING_POINT_ID -> " (End)"
+                    else -> if (p.startDayOffset == p.endDayOffset) {
+                        " (${TripDateUtil.formatDayLabel(tour.startDate, p.startDayOffset)})"
+                    } else {
+                        " (Day ${p.startDayOffset + 1}–${p.endDayOffset + 1})"
+                    }
+                }
+                appendLine("${idx + 1}. ${p.name}$roleTag")
+                val leg = plan.legs.getOrNull(idx)
+                if (leg != null) {
+                    val dist = if (leg.distanceKm > 0.0) "${leg.distanceKm} km" else "Distance N/A"
+                    val time = TourPlanningRepository.formatDuration(leg.durationMinutes)
+                    appendLine("   ↓ $dist • $time")
+                }
+            }
+            if (plan.totalDistanceKm > 0.0) {
+                appendLine()
+                appendLine("Total: ${plan.totalDistanceKm} km • Est. Drive ${TourPlanningRepository.formatDuration(plan.totalDurationMinutes)}")
+            }
+            plan.googleMapsUrl?.let {
+                appendLine()
+                appendLine("Open in Google Maps:")
+                append(it)
+            }
+        }
+    }
+
+    private fun fetchWeatherForPlace(place: VisitingPlace, tourStartDate: String) {
+        _weatherByPlace.value = _weatherByPlace.value + (
+            place.id to PlaceWeatherState(
+                placeId = place.id,
+                placeName = place.name,
+                isLoading = true
+            )
+        )
+        viewModelScope.launch {
+            val result = weatherRepository.fetchPlaceWeather(place, tourStartDate)
+            _weatherByPlace.value = _weatherByPlace.value + (place.id to result)
+        }
+    }
+
+    private fun fetchImageForPlace(place: VisitingPlace) {
+        viewModelScope.launch {
+            val url = planningRepository.fetchDestinationImageUrl(place.name)
+            if (!url.isNullOrBlank()) {
+                _placeImages.value = _placeImages.value + (place.id to url)
+            }
+        }
+    }
+
+    fun createTour(
+        name: String,
+        currencySymbol: String,
+        startDate: String,
+        endDate: String,
+        attendeeNames: List<String>,
+        initialPlaces: List<Triple<String, Int, Int>>,
+        startingPoint: String = "",
+        endingPoint: String = ""
+    ) {
+        viewModelScope.launch {
+            val id = repository.createTour(
+                name = name,
+                currencySymbol = currencySymbol,
+                startDate = startDate,
+                endDate = endDate,
+                attendeeNames = attendeeNames,
+                initialPlaces = initialPlaces,
+                startingPoint = startingPoint,
+                endingPoint = endingPoint
+            )
+            _selectedTourId.value = id
+        }
+    }
+
+    fun updateTourEndpoints(startingPoint: String, endingPoint: String) {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.updateTourEndpoints(tourId, startingPoint, endingPoint)
+        }
+    }
+
+    fun createSampleTour() {
+        viewModelScope.launch {
+            val id = repository.createSampleTour()
+            _selectedTourId.value = id
+        }
+    }
+
+    fun updateTour(tour: TourSummary) {
+        viewModelScope.launch {
+            repository.updateTour(tour)
+            fetchedWeatherKeys.clear()
+            if (activeTour.value?.id == tour.id) {
+                TripReminderScheduler.rescheduleTourReminders(getApplication(), tour, itineraryItems.value)
+            }
+        }
+    }
+
+    fun updateTourCurrency(tourId: Long, currencySymbol: String) {
+        viewModelScope.launch {
+            repository.updateTourCurrency(tourId, currencySymbol)
+        }
+    }
+
+    fun deleteTour(tourId: Long) {
+        viewModelScope.launch {
+            repository.deleteTour(tourId)
+            if (_selectedTourId.value == tourId) _selectedTourId.value = null
+        }
+    }
+
+    fun saveAttendee(attendeeId: Long = 0, name: String, colorHex: Long) {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.saveAttendee(attendeeId, tourId, name, colorHex)
+        }
+    }
+
+    fun deleteAttendee(attendeeId: Long) {
+        viewModelScope.launch {
+            repository.deleteAttendee(attendeeId)
+        }
+    }
+
+    fun savePlace(placeId: Long = 0, name: String, startDayOffset: Int, endDayOffset: Int, notes: String) {
+        val tourId = activeTour.value?.id ?: return
+        val existingOrder = places.value.firstOrNull { it.id == placeId }?.sortOrder ?: places.value.size
+        viewModelScope.launch {
+            repository.savePlace(placeId, tourId, name, startDayOffset, endDayOffset, notes, existingOrder)
+        }
+    }
+
+    fun deletePlace(placeId: Long) {
+        viewModelScope.launch {
+            repository.deletePlace(placeId)
+        }
+    }
+
+    fun saveItineraryItem(
+        itemId: Long = 0,
+        dayOffset: Int,
+        dayOffsets: List<Int> = listOf(dayOffset),
+        timeLabel: String,
+        title: String,
+        placeId: Long?,
+        notes: String,
+        estimatedCost: Double = 0.0,
+        category: ExpenseCategory = ExpenseCategory.ATTRACTION,
+        reminderMinutesBefore: Int? = null,
+        onReminderResult: ((ReminderScheduleResult) -> Unit)? = null
+    ) {
+        val tour = activeTour.value ?: return
+        val cleanDays = dayOffsets.ifEmpty { listOf(dayOffset) }.distinct().sorted()
+        viewModelScope.launch {
+            val placeName = placeId?.let { id -> places.value.firstOrNull { it.id == id }?.name }
+            var lastResult: ReminderScheduleResult? = null
+            cleanDays.forEachIndexed { idx, targetDay ->
+                val targetId = if (idx == 0) itemId else 0L
+                val savedId = repository.saveItineraryItem(
+                    itemId = targetId,
+                    tourId = tour.id,
+                    dayOffset = targetDay,
+                    timeLabel = timeLabel,
+                    title = title,
+                    placeId = placeId,
+                    notes = notes,
+                    estimatedCost = estimatedCost,
+                    category = category,
+                    reminderMinutesBefore = reminderMinutesBefore
+                )
+                val savedStop = ItineraryItem(
+                    id = savedId,
+                    tourId = tour.id,
+                    dayOffset = targetDay,
+                    timeLabel = timeLabel.trim(),
+                    title = title.trim(),
+                    placeId = placeId,
+                    placeName = placeName,
+                    notes = notes.trim(),
+                    estimatedCost = estimatedCost,
+                    category = category,
+                    reminderMinutesBefore = reminderMinutesBefore
+                )
+                val result = TripReminderScheduler.scheduleStopReminder(getApplication(), tour, savedStop)
+                if (lastResult == null || result is ReminderScheduleResult.Scheduled) {
+                    lastResult = result
+                }
+            }
+            lastResult?.let { onReminderResult?.invoke(it) }
+        }
+    }
+
+    fun setItineraryReminder(
+        stop: ItineraryItem,
+        reminderMinutesBefore: Int?,
+        onReminderResult: ((ReminderScheduleResult) -> Unit)? = null
+    ) {
+        val tour = activeTour.value ?: return
+        viewModelScope.launch {
+            repository.updateItineraryReminder(stop.id, reminderMinutesBefore)
+            val updated = stop.copy(reminderMinutesBefore = reminderMinutesBefore)
+            val result = TripReminderScheduler.scheduleStopReminder(getApplication(), tour, updated)
+            onReminderResult?.invoke(result)
+        }
+    }
+
+    fun deleteItineraryItem(itemId: Long) {
+        viewModelScope.launch {
+            TripReminderScheduler.cancelStopReminder(getApplication(), itemId)
+            repository.deleteItineraryItem(itemId)
+        }
+    }
+
+    fun saveCategoryBudget(category: ExpenseCategory, estimatedAmount: Double) {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.saveCategoryBudget(tourId, category, estimatedAmount)
+        }
+    }
+
+    fun resetCategoryBudgetsToStops() {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.clearCategoryBudgets(tourId)
+        }
+    }
+
+    fun saveBudgetEstimateItem(
+        itemId: Long = 0,
+        title: String,
+        category: ExpenseCategory,
+        subCategory: String,
+        unitCost: Double,
+        quantity: Double,
+        unitLabel: String,
+        dayOffset: Int?,
+        dayOffsets: List<Int> = dayOffset?.let { listOf(it) } ?: emptyList(),
+        createPerDay: Boolean = false,
+        placeId: Long?,
+        notes: String,
+        referenceUrl: String = ""
+    ) {
+        val tourId = activeTour.value?.id ?: return
+        val cleanDays = dayOffsets.distinct().sorted()
+        viewModelScope.launch {
+            if (createPerDay && itemId == 0L && cleanDays.size > 1) {
+                cleanDays.forEach { day ->
+                    repository.saveBudgetEstimateItem(
+                        itemId = 0L,
+                        tourId = tourId,
+                        title = title,
+                        category = category,
+                        subCategory = subCategory,
+                        unitCost = unitCost,
+                        quantity = quantity,
+                        unitLabel = unitLabel,
+                        dayOffset = day,
+                        dayOffsets = listOf(day),
+                        placeId = placeId,
+                        notes = notes,
+                        referenceUrl = referenceUrl
+                    )
+                }
+            } else {
+                repository.saveBudgetEstimateItem(
+                    itemId = itemId,
+                    tourId = tourId,
+                    title = title,
+                    category = category,
+                    subCategory = subCategory,
+                    unitCost = unitCost,
+                    quantity = quantity,
+                    unitLabel = unitLabel,
+                    dayOffset = cleanDays.firstOrNull(),
+                    dayOffsets = cleanDays,
+                    placeId = placeId,
+                    notes = notes,
+                    referenceUrl = referenceUrl
+                )
+            }
+        }
+    }
+
+    fun deleteBudgetEstimateItem(itemId: Long) {
+        viewModelScope.launch {
+            repository.deleteBudgetEstimateItem(itemId)
+        }
+    }
+
+    fun saveExpense(
+        expenseId: Long = 0,
+        title: String,
+        category: ExpenseCategory,
+        subCategory: String,
+        totalAmount: Double,
+        tipAmount: Double = 0.0,
+        dayOffset: Int,
+        dayOffsets: List<Int> = listOf(dayOffset),
+        createPerDay: Boolean = false,
+        placeId: Long?,
+        splitMode: SplitMode,
+        paidFromPool: Boolean,
+        notes: String,
+        receiptPhotoPath: String? = null,
+        referenceUrl: String = "",
+        payers: List<Pair<Long, Double>>,
+        shares: List<Triple<Long, Double, Double>>
+    ) {
+        val tourId = activeTour.value?.id ?: return
+        val previousPath = expenses.value.firstOrNull { it.id == expenseId }?.receiptPhotoPath
+        val cleanDays = dayOffsets.ifEmpty { listOf(dayOffset) }.distinct().sorted()
+        viewModelScope.launch {
+            if (createPerDay && expenseId == 0L && cleanDays.size > 1) {
+                cleanDays.forEach { day ->
+                    repository.saveExpense(
+                        expenseId = 0L,
+                        tourId = tourId,
+                        title = title,
+                        category = category,
+                        subCategory = subCategory,
+                        totalAmount = totalAmount,
+                        tipAmount = tipAmount,
+                        dayOffset = day,
+                        dayOffsets = listOf(day),
+                        placeId = placeId,
+                        splitMode = splitMode,
+                        paidFromPool = paidFromPool,
+                        notes = notes,
+                        receiptPhotoPath = receiptPhotoPath,
+                        referenceUrl = referenceUrl,
+                        payers = payers,
+                        shares = shares
+                    )
+                }
+            } else {
+                repository.saveExpense(
+                    expenseId = expenseId,
+                    tourId = tourId,
+                    title = title,
+                    category = category,
+                    subCategory = subCategory,
+                    totalAmount = totalAmount,
+                    tipAmount = tipAmount,
+                    dayOffset = cleanDays.first(),
+                    dayOffsets = cleanDays,
+                    placeId = placeId,
+                    splitMode = splitMode,
+                    paidFromPool = paidFromPool,
+                    notes = notes,
+                    receiptPhotoPath = receiptPhotoPath,
+                    referenceUrl = referenceUrl,
+                    payers = payers,
+                    shares = shares
+                )
+            }
+            if (previousPath != null && previousPath != receiptPhotoPath &&
+                expenses.value.none { it.id != expenseId && it.receiptPhotoPath == previousPath }
+            ) {
+                ReceiptStorageUtil.deleteReceiptFile(previousPath)
+            }
+        }
+    }
+
+    fun deleteExpense(expenseId: Long) {
+        val currentList = expenses.value
+        val path = currentList.firstOrNull { it.id == expenseId }?.receiptPhotoPath
+        val isSharedElsewhere = path != null && currentList.any { it.id != expenseId && it.receiptPhotoPath == path }
+        viewModelScope.launch {
+            repository.deleteExpense(expenseId)
+            if (!isSharedElsewhere) {
+                ReceiptStorageUtil.deleteReceiptFile(path)
+            }
+        }
+    }
+
+    fun addContribution(
+        fromAttendeeId: Long,
+        toAttendeeId: Long?,
+        amount: Double,
+        dayOffset: Int,
+        note: String,
+        dayOffsets: List<Int> = listOf(dayOffset)
+    ) {
+        val tourId = activeTour.value?.id ?: return
+        val cleanDays = dayOffsets.ifEmpty { listOf(dayOffset) }.distinct().sorted()
+        viewModelScope.launch {
+            cleanDays.forEach { day ->
+                repository.addContribution(tourId, fromAttendeeId, toAttendeeId, amount, day, note)
+            }
+        }
+    }
+
+    fun deleteContribution(contributionId: Long) {
+        viewModelScope.launch {
+            repository.deleteContribution(contributionId)
+        }
+    }
+
+    fun addChecklistItem(
+        type: ChecklistType,
+        title: String,
+        categoryTag: String,
+        quantity: String,
+        assignedAttendeeId: Long?
+    ) {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.addChecklistItem(tourId, type, title, categoryTag, quantity, assignedAttendeeId)
+        }
+    }
+
+    fun toggleChecklistItem(itemId: Long, isCompleted: Boolean) {
+        viewModelScope.launch {
+            repository.toggleChecklistItem(itemId, isCompleted)
+        }
+    }
+
+    fun deleteChecklistItem(itemId: Long) {
+        viewModelScope.launch {
+            repository.deleteChecklistItem(itemId)
+        }
+    }
+
+    fun saveNote(
+        noteId: Long = 0,
+        title: String,
+        content: String,
+        colorTag: NoteAccent,
+        isPinned: Boolean
+    ) {
+        val tourId = activeTour.value?.id ?: return
+        viewModelScope.launch {
+            repository.saveNote(noteId, tourId, title, content, colorTag, isPinned)
+        }
+    }
+
+    fun toggleNotePin(noteId: Long, isPinned: Boolean) {
+        viewModelScope.launch {
+            repository.toggleNotePin(noteId, isPinned)
+        }
+    }
+
+    fun deleteNote(noteId: Long) {
+        viewModelScope.launch {
+            repository.deleteNote(noteId)
+        }
+    }
+
+    fun generateReport(format: ExportFormat) {
+        val tour = activeTour.value ?: return
+        _exportState.value = ExportUiState.Generating(format)
+        viewModelScope.launch {
+            try {
+                val payload = TourReportPayload(
+                    tour = tour,
+                    places = places.value,
+                    itinerary = itineraryItems.value,
+                    budgetItems = budgetEstimateItems.value,
+                    expenses = expenses.value,
+                    contributions = contributions.value,
+                    checklists = checklists.value,
+                    notes = notes.value,
+                    summary = financialSummary.value
+                )
+                val file = ReportExporter.generateReportFile(getApplication(), format, payload)
+                _exportState.value = ExportUiState.Ready(file, format)
+            } catch (e: Exception) {
+                _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Export failed")
+            }
+        }
+    }
+
+    fun saveReportToUri(context: Context, sourceFile: File, targetUri: Uri, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                }
+                _exportState.value = ExportUiState.SavedToDevice(format)
+            } catch (e: Exception) {
+                _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save file")
+            }
+        }
+    }
+
+    fun resetExportState() {
+        _exportState.value = ExportUiState.Idle
+    }
+
+    fun buildBudgetShareText(): String? {
+        val tour = activeTour.value ?: return null
+        return BudgetReportExporter.buildShareText(
+            BudgetReportPayload(
+                tour = tour,
+                attendeeCount = attendees.value.size,
+                budgetItems = budgetEstimateItems.value,
+                summary = financialSummary.value
+            )
+        )
+    }
+
+    fun generateBudgetReport(format: ExportFormat) {
+        val tour = activeTour.value ?: return
+        _budgetExportState.value = ExportUiState.Generating(format)
+        viewModelScope.launch {
+            try {
+                val payload = BudgetReportPayload(
+                    tour = tour,
+                    attendeeCount = attendees.value.size,
+                    budgetItems = budgetEstimateItems.value,
+                    summary = financialSummary.value
+                )
+                val file = BudgetReportExporter.generateBudgetReportFile(getApplication(), format, payload)
+                _budgetExportState.value = ExportUiState.Ready(file, format)
+            } catch (e: Exception) {
+                _budgetExportState.value = ExportUiState.Error(e.localizedMessage ?: "Budget export failed")
+            }
+        }
+    }
+
+    fun saveBudgetReportToUri(context: Context, sourceFile: File, targetUri: Uri, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                }
+                _budgetExportState.value = ExportUiState.SavedToDevice(format)
+            } catch (e: Exception) {
+                _budgetExportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save budget report")
+            }
+        }
+    }
+
+    fun resetBudgetExportState() {
+        _budgetExportState.value = ExportUiState.Idle
+    }
+}
