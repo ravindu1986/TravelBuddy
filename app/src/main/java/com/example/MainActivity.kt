@@ -54,6 +54,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,7 @@ import com.example.ui.screens.ExportReportSheet
 import com.example.ui.screens.ItineraryItemEditorDialog
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.PlaceEditorDialog
+import com.example.ui.screens.ProjectBackupSheet
 import com.example.ui.screens.ReceiptViewerDialog
 import com.example.ui.screens.RouteEndpointsDialog
 import com.example.ui.screens.ScheduleReminderAndCalendarDialog
@@ -108,11 +110,13 @@ import com.example.ui.theme.IceCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TripBuddyTheme
+import com.example.ui.viewmodel.BackupUiState
 import com.example.ui.viewmodel.ExportUiState
 import com.example.ui.viewmodel.TripBuddyViewModel
 import com.example.util.BudgetReportAction
 import com.example.util.BudgetReportExporter
 import com.example.util.CalendarShareUtil
+import com.example.util.ProjectBackupUtil
 import com.example.util.ReceiptStorageUtil
 import com.example.util.ReminderScheduleResult
 import com.example.util.ReportExporter
@@ -161,6 +165,7 @@ fun TripBuddyApp(
     val routePlan by viewModel.routePlan.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val budgetExportState by viewModel.budgetExportState.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(TripTabRoutes.DASHBOARD) }
 
@@ -191,6 +196,7 @@ fun TripBuddyApp(
     var showBudgetReportSheet by remember { mutableStateOf(false) }
     var budgetReportAction by remember { mutableStateOf(BudgetReportAction.SHARE) }
     var reminderTargetStop by remember { mutableStateOf<ItineraryItem?>(null) }
+    var backupTargetTour by remember { mutableStateOf<TourSummary?>(null) }
 
     // Pending action after requesting POST_NOTIFICATIONS on Android 13+
     var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -250,6 +256,62 @@ fun TripBuddyApp(
             viewModel.saveBudgetReportToUri(context, ready.file, uri, ready.format)
         }
         pendingBudgetSaveReady = null
+    }
+
+    var pendingBackupSaveTourId by remember { mutableStateOf<Long?>(null) }
+    val createBackupDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ProjectBackupUtil.BACKUP_MIME_TYPE)
+    ) { uri ->
+        val tourId = pendingBackupSaveTourId
+        if (uri != null && tourId != null) {
+            viewModel.saveBackupToUri(context, tourId, uri)
+        }
+        pendingBackupSaveTourId = null
+    }
+
+    val openBackupDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(context, uri)
+        }
+    }
+
+    LaunchedEffect(backupState) {
+        when (val state = backupState) {
+            is BackupUiState.ReadyToShare -> {
+                val intent = ProjectBackupUtil.buildShareIntent(context, state.file, state.tourName)
+                context.startActivity(Intent.createChooser(intent, "Share Project Backup"))
+                viewModel.resetBackupState()
+            }
+            is BackupUiState.SavedToDevice -> {
+                Toast.makeText(
+                    context,
+                    "Backup saved for \"${state.tourName}\".",
+                    Toast.LENGTH_SHORT
+                ).show()
+                viewModel.resetBackupState()
+            }
+            is BackupUiState.Imported -> {
+                Toast.makeText(
+                    context,
+                    "Imported \"${state.tourName}\".",
+                    Toast.LENGTH_LONG
+                ).show()
+                backupTargetTour = null
+                showTourSwitcher = false
+                currentTab = TripTabRoutes.DASHBOARD
+                viewModel.resetBackupState()
+            }
+            is BackupUiState.Error -> {
+                Toast.makeText(context, state.message, Toast.LENGTH_LONG).show()
+                if (backupTargetTour == null) {
+                    viewModel.resetBackupState()
+                }
+            }
+            BackupUiState.Idle,
+            is BackupUiState.Working -> Unit
+        }
     }
 
     // Back navigation returns to Dashboard when on secondary tabs
@@ -351,6 +413,9 @@ fun TripBuddyApp(
                                     onOpenTourSwitcher = { showTourSwitcher = true },
                                     onCreateTour = { showCreateTour = true },
                                     onCreateSampleTour = { viewModel.createSampleTour() },
+                                    onImportBackup = {
+                                        openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    },
                                     onAddExpense = {
                                         editingExpense = null
                                         showExpenseEditor = true
@@ -561,7 +626,15 @@ fun TripBuddyApp(
                                     items = checklists,
                                     onAddChecklistItem = { type -> addChecklistType = type },
                                     onToggleItem = { id, done -> viewModel.toggleChecklistItem(id, done) },
-                                    onDeleteItem = { viewModel.deleteChecklistItem(it) }
+                                    onDeleteItem = { viewModel.deleteChecklistItem(it) },
+                                    onShareList = { type ->
+                                        val tourName = activeTour?.name
+                                        val text = viewModel.buildChecklistShareText(type)
+                                        if (tourName != null && !text.isNullOrBlank()) {
+                                            val label = if (type == ChecklistType.SHOPPING) "Shopping List" else "To-Do List"
+                                            sharePlainText(context, "$tourName — $label", text, "Share $label")
+                                        }
+                                    }
                                 )
 
                                 TripTabRoutes.NOTES -> NotesScreen(
@@ -576,7 +649,21 @@ fun TripBuddyApp(
                                         showNoteEditor = true
                                     },
                                     onTogglePin = { id, pin -> viewModel.toggleNotePin(id, pin) },
-                                    onDeleteNote = { viewModel.deleteNote(it) }
+                                    onDeleteNote = { viewModel.deleteNote(it) },
+                                    onShareNote = { note ->
+                                        val tourName = activeTour?.name
+                                        val text = viewModel.buildNoteShareText(note)
+                                        if (tourName != null && !text.isNullOrBlank()) {
+                                            sharePlainText(context, "$tourName — ${note.title}", text, "Share Note")
+                                        }
+                                    },
+                                    onShareAllNotes = {
+                                        val tourName = activeTour?.name
+                                        val text = viewModel.buildAllNotesShareText()
+                                        if (tourName != null && !text.isNullOrBlank()) {
+                                            sharePlainText(context, "$tourName — Trip Notes", text, "Share All Notes")
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -623,11 +710,37 @@ fun TripBuddyApp(
             activeTourId = activeTour?.id,
             onSelectTour = { viewModel.selectTour(it) },
             onEditTour = { editingTour = it },
+            onBackupTour = { tour ->
+                viewModel.resetBackupState()
+                backupTargetTour = tour
+            },
             onSetCurrency = { tourId, symbol -> viewModel.updateTourCurrency(tourId, symbol) },
             onCreateNew = { showCreateTour = true },
             onCreateSample = { viewModel.createSampleTour() },
+            onImportBackup = {
+                openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
             onDeleteTour = { viewModel.deleteTour(it) },
             onDismiss = { showTourSwitcher = false }
+        )
+    }
+
+    backupTargetTour?.let { tourForBackup ->
+        ProjectBackupSheet(
+            tour = tourForBackup,
+            backupState = backupState,
+            onShareBackup = { viewModel.prepareBackupForShare(tourForBackup.id) },
+            onSaveBackup = {
+                pendingBackupSaveTourId = tourForBackup.id
+                createBackupDocLauncher.launch(ProjectBackupUtil.suggestedFileName(tourForBackup.name))
+            },
+            onImportBackup = {
+                openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onDismiss = {
+                backupTargetTour = null
+                viewModel.resetBackupState()
+            }
         )
     }
 
@@ -932,10 +1045,14 @@ private fun openGoogleMapsUrl(context: Context, url: String?) {
 }
 
 private fun shareRouteText(context: Context, tourName: String, text: String) {
+    sharePlainText(context, "$tourName — Route Plan", text, "Share Route Plan")
+}
+
+private fun sharePlainText(context: Context, subject: String, text: String, chooserTitle: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "$tourName — Route Plan")
+        putExtra(Intent.EXTRA_SUBJECT, subject)
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(intent, "Share Route Plan"))
+    context.startActivity(Intent.createChooser(intent, chooserTitle))
 }

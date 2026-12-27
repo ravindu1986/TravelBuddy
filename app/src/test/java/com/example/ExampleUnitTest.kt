@@ -4,20 +4,26 @@ import com.example.data.repository.TourPlanningRepository
 import com.example.domain.model.Attendee
 import com.example.domain.model.BudgetEstimateItem
 import com.example.domain.model.CategoryBudget
+import com.example.domain.model.ChecklistItem
+import com.example.domain.model.ChecklistType
 import com.example.domain.model.ContributionRecord
 import com.example.domain.model.ExpenseCategory
 import com.example.domain.model.ExpenseDetail
 import com.example.domain.model.ExpenseParticipantShare
 import com.example.domain.model.ExpensePayer
 import com.example.domain.model.ItineraryItem
+import com.example.domain.model.NoteAccent
 import com.example.domain.model.PlaceGeoPoint
 import com.example.domain.model.SplitMode
 import com.example.domain.model.TourFinanceCalculator
 import com.example.domain.model.TourSummary
+import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
 import com.example.util.CalendarShareUtil
+import com.example.util.ListNoteShareUtil
+import com.example.util.ProjectBackupUtil
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
 import com.example.util.capitalizeFirstLetter
@@ -633,5 +639,106 @@ class ExampleUnitTest {
         assertTrue(text.contains("Itemized Estimates (1):"))
         assertTrue(text.contains("Beach Villa"))
     }
+
+    @Test
+    fun listNoteShareUtil_formatsShoppingTodoAndNotesCleanly() {
+        val items = listOf(
+            ChecklistItem(
+                id = 1L,
+                tourId = 1L,
+                type = ChecklistType.SHOPPING,
+                title = "Bottled Water",
+                categoryTag = "Drinks",
+                quantity = "2 packs",
+                assignedAttendeeId = 1L,
+                assignedAttendeeName = "Alice",
+                isCompleted = true,
+                createdAt = 0L
+            ),
+            ChecklistItem(
+                id = 2L,
+                tourId = 1L,
+                type = ChecklistType.SHOPPING,
+                title = "Sunscreen",
+                categoryTag = "Health",
+                quantity = "",
+                assignedAttendeeId = null,
+                assignedAttendeeName = null,
+                isCompleted = false,
+                createdAt = 0L
+            ),
+            ChecklistItem(
+                id = 3L,
+                tourId = 1L,
+                type = ChecklistType.TODO,
+                title = "Confirm train tickets",
+                categoryTag = "Booking",
+                quantity = "",
+                assignedAttendeeId = 2L,
+                assignedAttendeeName = "Bob",
+                isCompleted = false,
+                createdAt = 0L
+            )
+        )
+
+        val shoppingText = ListNoteShareUtil.buildChecklistShareText("Ella Escape", ChecklistType.SHOPPING, items)
+        assertTrue(shoppingText.contains("Ella Escape — Shopping List"))
+        assertTrue(shoppingText.contains("Progress: 1/2 completed"))
+        assertTrue(shoppingText.contains("[x] Bottled Water (Drinks • Qty: 2 packs • Alice)"))
+        assertTrue(shoppingText.contains("[ ] Sunscreen (Health)"))
+        assertFalse(shoppingText.contains("Confirm train tickets"))
+        assertTrue(shoppingText.contains("Shared from Travel Buddy"))
+
+        val todoText = ListNoteShareUtil.buildChecklistShareText("Ella Escape", ChecklistType.TODO, items)
+        assertTrue(todoText.contains("Ella Escape — To-Do List"))
+        assertTrue(todoText.contains("Progress: 0/1 completed"))
+        assertTrue(todoText.contains("[ ] Confirm train tickets (Booking • Bob)"))
+        assertFalse(todoText.contains("Bottled Water"))
+
+        val pinnedNote = TripNote(
+            id = 10L,
+            tourId = 1L,
+            title = "Hotel Check-in",
+            content = "Check-in opens at 2 PM\nAsk for mountain view",
+            colorTag = NoteAccent.CYAN,
+            isPinned = true,
+            updatedAt = 0L
+        )
+        val regularNote = TripNote(
+            id = 11L,
+            tourId = 1L,
+            title = "Packing Tip",
+            content = "Bring light rain jacket",
+            colorTag = NoteAccent.EMERALD,
+            isPinned = false,
+            updatedAt = 0L
+        )
+
+        val singleText = ListNoteShareUtil.buildSingleNoteShareText("Ella Escape", pinnedNote)
+        assertTrue(singleText.contains("Ella Escape — Note"))
+        assertTrue(singleText.contains("Hotel Check-in"))
+        assertTrue(singleText.contains("Check-in opens at 2 PM"))
+        assertTrue(singleText.contains("Shared from Travel Buddy"))
+
+        val allText = ListNoteShareUtil.buildAllNotesShareText("Ella Escape", listOf(pinnedNote, regularNote))
+        assertTrue(allText.contains("Ella Escape — Trip Notes (2)"))
+        assertTrue(allText.contains("1. [Pinned] Hotel Check-in"))
+        assertTrue(allText.contains("   Ask for mountain view"))
+        assertTrue(allText.contains("2. Packing Tip"))
+        assertTrue(allText.contains("Shared from Travel Buddy"))
+    }
+
+    @Test
+    fun projectBackupUtil_suggestedFileNameSanitizesTourNames() {
+        assertEquals(
+            "ella_kandy_2026_backup.travelbuddy.json",
+            ProjectBackupUtil.suggestedFileName("Ella & Kandy 2026!")
+        )
+        assertEquals(
+            "travel_buddy_tour_backup.travelbuddy.json",
+            ProjectBackupUtil.suggestedFileName("   ")
+        )
+    }
 }
+
 

@@ -29,11 +29,13 @@ import com.example.domain.model.SplitMode
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.util.TourBackupSnapshot
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
 import com.example.util.capitalizeFirstLetter
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 class TripRepository(private val dao: TripDao) {
@@ -741,5 +743,201 @@ class TripRepository(private val dao: TripDao) {
             isPinned = false
         )
         return tourId
+    }
+
+    suspend fun exportTourSnapshot(tourId: Long): TourBackupSnapshot? {
+        val tour = allTours.first().firstOrNull { it.id == tourId } ?: return null
+        return TourBackupSnapshot(
+            tour = tour,
+            attendees = observeAttendees(tourId).first(),
+            places = observePlaces(tourId).first(),
+            itineraryItems = observeItineraryItems(tourId).first(),
+            categoryBudgets = observeCategoryBudgets(tourId).first(),
+            budgetItems = observeBudgetEstimateItems(tourId).first(),
+            expenses = observeExpenses(tourId).first(),
+            contributions = observeContributions(tourId).first(),
+            checklists = observeChecklistItems(tourId).first(),
+            notes = observeNotes(tourId).first()
+        )
+    }
+
+    suspend fun importTourSnapshot(snapshot: TourBackupSnapshot): Long {
+        val t = snapshot.tour
+        val newTourId = dao.insertTour(
+            TourEntity(
+                name = t.name.trim().capitalizeFirstLetter(),
+                currencySymbol = t.currencySymbol.trim().ifBlank { "LKR" },
+                startDate = t.startDate,
+                endDate = t.endDate,
+                createdAt = System.currentTimeMillis(),
+                priority = t.priority,
+                priorityColorHex = t.priorityColorHex,
+                startingPoint = t.startingPoint.trim().capitalizeFirstLetter(),
+                endingPoint = t.endingPoint.trim().capitalizeFirstLetter()
+            )
+        )
+
+        val attendeeIdMap = mutableMapOf<Long, Long>()
+        snapshot.attendees.forEach { a ->
+            val newId = dao.insertAttendee(
+                AttendeeEntity(
+                    tourId = newTourId,
+                    name = a.name.trim().capitalizeFirstLetter(),
+                    avatarColorHex = a.avatarColorHex
+                )
+            )
+            attendeeIdMap[a.id] = newId
+        }
+
+        val placeIdMap = mutableMapOf<Long, Long>()
+        snapshot.places.forEachIndexed { idx, p ->
+            val newId = dao.insertPlace(
+                PlaceEntity(
+                    tourId = newTourId,
+                    name = p.name.trim().capitalizeFirstLetter(),
+                    startDayOffset = p.startDayOffset,
+                    endDayOffset = p.endDayOffset.coerceAtLeast(p.startDayOffset),
+                    notes = p.notes.trim().capitalizeFirstLetter(),
+                    sortOrder = if (p.sortOrder >= 0) p.sortOrder else idx
+                )
+            )
+            placeIdMap[p.id] = newId
+        }
+
+        snapshot.itineraryItems.forEach { item ->
+            dao.insertItineraryItem(
+                ItineraryItemEntity(
+                    tourId = newTourId,
+                    dayOffset = item.dayOffset,
+                    timeLabel = item.timeLabel.trim(),
+                    title = item.title.trim().capitalizeFirstLetter(),
+                    placeId = item.placeId?.let { placeIdMap[it] },
+                    notes = item.notes.trim().capitalizeFirstLetter(),
+                    estimatedCost = item.estimatedCost.coerceAtLeast(0.0),
+                    category = item.category,
+                    reminderMinutesBefore = item.reminderMinutesBefore
+                )
+            )
+        }
+
+        snapshot.categoryBudgets.forEach { b ->
+            if (b.estimatedAmount > 0.0) {
+                dao.insertCategoryBudget(
+                    CategoryBudgetEntity(
+                        tourId = newTourId,
+                        category = b.category,
+                        estimatedAmount = b.estimatedAmount
+                    )
+                )
+            }
+        }
+
+        snapshot.budgetItems.forEach { b ->
+            val cleanDays = b.effectiveDayOffsets
+            dao.insertBudgetEstimateItem(
+                BudgetEstimateEntity(
+                    tourId = newTourId,
+                    title = b.title.trim().capitalizeFirstLetter(),
+                    category = b.category,
+                    subCategory = b.subCategory.ifBlank { b.category.subCategories.first() },
+                    unitCost = b.unitCost.coerceAtLeast(0.0),
+                    quantity = b.quantity.coerceAtLeast(0.01),
+                    unitLabel = b.unitLabel.trim().ifBlank { "item" },
+                    dayOffset = cleanDays.firstOrNull(),
+                    dayOffsets = cleanDays,
+                    placeId = b.placeId?.let { placeIdMap[it] },
+                    notes = b.notes.trim().capitalizeFirstLetter(),
+                    referenceUrl = WebLinkUtil.normalizeWebUrl(b.referenceUrl) ?: ""
+                )
+            )
+        }
+
+        snapshot.expenses.forEach { exp ->
+            val cleanDays = exp.effectiveDayOffsets
+            val entity = ExpenseEntity(
+                tourId = newTourId,
+                title = exp.title.trim().capitalizeFirstLetter(),
+                category = exp.category,
+                subCategory = exp.subCategory.ifBlank { exp.category.subCategories.first() },
+                totalAmount = exp.totalAmount.coerceAtLeast(0.0),
+                tipAmount = exp.tipAmount.coerceAtLeast(0.0),
+                dayOffset = cleanDays.first(),
+                dayOffsets = cleanDays,
+                placeId = exp.placeId?.let { placeIdMap[it] },
+                splitMode = exp.splitMode,
+                paidFromPool = exp.paidFromPool,
+                notes = exp.notes.trim().capitalizeFirstLetter(),
+                receiptPhotoPath = null,
+                referenceUrl = WebLinkUtil.normalizeWebUrl(exp.referenceUrl) ?: "",
+                createdAt = exp.createdAt
+            )
+            val payers = if (exp.paidFromPool) {
+                emptyList()
+            } else {
+                exp.payers.mapNotNull { p ->
+                    val mappedId = attendeeIdMap[p.attendeeId] ?: return@mapNotNull null
+                    if (p.amountPaid <= 0.0) return@mapNotNull null
+                    ExpensePaymentEntity(expenseId = 0L, attendeeId = mappedId, amountPaid = p.amountPaid)
+                }
+            }
+            val shares = exp.shares.mapNotNull { s ->
+                val mappedId = attendeeIdMap[s.attendeeId] ?: return@mapNotNull null
+                ExpenseShareEntity(
+                    expenseId = 0L,
+                    attendeeId = mappedId,
+                    shareAmount = s.shareAmount.coerceAtLeast(0.0),
+                    weight = s.weight.coerceAtLeast(0.0)
+                )
+            }
+            dao.saveExpenseWithRelations(entity, payers, shares)
+        }
+
+        snapshot.contributions.forEach { c ->
+            val mappedFrom = attendeeIdMap[c.fromAttendeeId] ?: return@forEach
+            val mappedTo = c.toAttendeeId?.let { attendeeIdMap[it] }
+            if (c.amount > 0.0) {
+                dao.insertContribution(
+                    ContributionEntity(
+                        tourId = newTourId,
+                        fromAttendeeId = mappedFrom,
+                        toAttendeeId = mappedTo,
+                        amount = c.amount,
+                        dayOffset = c.dayOffset,
+                        note = c.note.trim().capitalizeFirstLetter(),
+                        createdAt = c.createdAt
+                    )
+                )
+            }
+        }
+
+        snapshot.checklists.forEach { item ->
+            dao.insertChecklistItem(
+                ChecklistItemEntity(
+                    tourId = newTourId,
+                    type = item.type,
+                    title = item.title.trim().capitalizeFirstLetter(),
+                    categoryTag = item.categoryTag.trim().ifBlank { "General" },
+                    quantity = item.quantity.trim().capitalizeFirstLetter(),
+                    assignedAttendeeId = item.assignedAttendeeId?.let { attendeeIdMap[it] },
+                    isCompleted = item.isCompleted,
+                    createdAt = item.createdAt
+                )
+            )
+        }
+
+        snapshot.notes.forEach { n ->
+            dao.insertNote(
+                NoteEntity(
+                    tourId = newTourId,
+                    title = n.title.trim().capitalizeFirstLetter(),
+                    content = n.content.trim().capitalizeFirstLetter(),
+                    colorTag = n.colorTag,
+                    isPinned = n.isPinned,
+                    updatedAt = n.updatedAt
+                )
+            )
+        }
+
+        return newTourId
     }
 }

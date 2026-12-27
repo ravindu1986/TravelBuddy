@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,12 +17,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,9 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
@@ -60,6 +66,8 @@ fun NotesScreen(
     notes: List<TripNote>,
     onAddNote: () -> Unit,
     onEditNote: (TripNote) -> Unit,
+    onShareNote: (TripNote) -> Unit,
+    onShareAllNotes: () -> Unit,
     onTogglePin: (Long, Boolean) -> Unit,
     onDeleteNote: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -92,29 +100,59 @@ fun NotesScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Trip Notes",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${notes.size} memos & itinerary reminders",
                     style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Button(
-                onClick = onAddNote,
-                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("add_note_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onShareAllNotes,
+                    modifier = Modifier.testTag("share_all_notes_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(IceCyan.copy(alpha = 0.16f))
+                            .border(1.dp, IceCyan.copy(alpha = 0.42f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share all notes",
+                            tint = IceCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Note", fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onAddNote,
+                    colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("add_note_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Note", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
             }
         }
 
@@ -175,6 +213,16 @@ fun NotesScreen(
                                 color = TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = { onShareNote(note) },
+                                modifier = Modifier.testTag("share_note_${note.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Share note",
+                                    tint = IceCyan
+                                )
+                            }
                             IconButton(onClick = { onTogglePin(note.id, !note.isPinned) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.PushPin,

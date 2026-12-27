@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
@@ -81,6 +82,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.domain.model.Attendee
@@ -113,6 +115,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TwilightNavy
+import com.example.ui.viewmodel.BackupUiState
 import com.example.ui.viewmodel.ExportUiState
 import com.example.util.BudgetReportAction
 import com.example.util.ExportFormat
@@ -421,9 +424,11 @@ fun TourSwitcherSheet(
     activeTourId: Long?,
     onSelectTour: (Long) -> Unit,
     onEditTour: (TourSummary) -> Unit,
+    onBackupTour: (TourSummary) -> Unit,
     onSetCurrency: (Long, String) -> Unit,
     onCreateNew: () -> Unit,
     onCreateSample: () -> Unit,
+    onImportBackup: () -> Unit,
     onDeleteTour: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -436,6 +441,7 @@ fun TourSwitcherSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -447,28 +453,71 @@ fun TourSwitcherSheet(
                     tintColor = if (isCurrent) IceCyan else null,
                     contentPadding = 12.dp
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(t.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text(
-                                "${TripDateUtil.formatDateRange(t.startDate, t.endDate)} • ${t.currencySymbol}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        if (t.currencySymbol != "LKR") {
-                            TextButton(onClick = { onSetCurrency(t.id, "LKR") }) {
-                                Text("Set LKR", color = IceCyan)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    t.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${TripDateUtil.formatDateRange(t.startDate, t.endDate)} • ${t.currencySymbol}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isCurrent) {
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "Active tour",
+                                    tint = IceCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        if (isCurrent) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Active tour", tint = IceCyan)
-                        }
-                        IconButton(onClick = { onDismiss(); onEditTour(t) }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit tour", tint = IceCyan)
-                        }
-                        IconButton(onClick = { onDeleteTour(t.id) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete tour", tint = CoralRose)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (t.currencySymbol != "LKR") {
+                                TextButton(onClick = { onSetCurrency(t.id, "LKR") }) {
+                                    Text("Set LKR", color = IceCyan)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            IconButton(
+                                onClick = { onDismiss(); onBackupTour(t) },
+                                modifier = Modifier.testTag("backup_tour_${t.id}")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Share,
+                                    contentDescription = "Backup or share tour",
+                                    tint = AuroraMint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(onClick = { onDismiss(); onEditTour(t) }) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Edit tour",
+                                    tint = IceCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(onClick = { onDeleteTour(t.id) }) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete tour",
+                                    tint = CoralRose,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -493,6 +542,19 @@ fun TourSwitcherSheet(
                 Icon(Icons.Rounded.AutoAwesome, null, tint = SunsetAmber)
                 Spacer(Modifier.width(6.dp))
                 Text("Load Sample Tour", color = TextPrimary)
+            }
+            OutlinedButton(
+                onClick = { onDismiss(); onImportBackup() },
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraMint.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("import_backup_button")
+            ) {
+                Icon(Icons.Rounded.FileUpload, null, tint = AuroraMint)
+                Spacer(Modifier.width(6.dp))
+                Text("Import Project Backup", color = TextPrimary)
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -2543,6 +2605,151 @@ fun BudgetReportSheet(
                     )
                 }
                 ExportUiState.Idle -> Unit
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProjectBackupSheet(
+    tour: TourSummary,
+    backupState: BackupUiState,
+    onShareBackup: () -> Unit,
+    onSaveBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isBusy = backupState is BackupUiState.Working
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = TwilightNavy,
+        contentColor = TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Backup & Share Project",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary
+            )
+            Text(
+                text = "${tour.name} • ${TripDateUtil.formatDateRange(tour.startDate, tour.endDate)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+
+            FrostedGlassCard(tintColor = IceCyan, contentPadding = 14.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Open this project on another device",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = IceCyan
+                    )
+                    Text(
+                        text = "Exports your full tour (.travelbuddy.json) including attendees, places, itinerary, budget estimates, expenses, payments, shopping & to-do lists, and notes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Note: Device-local receipt photos are not embedded in backup files.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            when (backupState) {
+                is BackupUiState.Working -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(color = IceCyan, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(backupState.message, color = TextPrimary)
+                    }
+                }
+                is BackupUiState.SavedToDevice -> {
+                    Text(
+                        text = "Backup saved for \"${backupState.tourName}\".",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AuroraMint
+                    )
+                }
+                is BackupUiState.Imported -> {
+                    Text(
+                        text = "Imported \"${backupState.tourName}\".",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AuroraMint
+                    )
+                }
+                is BackupUiState.Error -> {
+                    Text(
+                        text = backupState.message,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CoralRose
+                    )
+                }
+                BackupUiState.Idle,
+                is BackupUiState.ReadyToShare -> Unit
+            }
+
+            Button(
+                onClick = onShareBackup,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("backup_share_button")
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Share Backup File", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onSaveBackup,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("backup_save_button")
+            ) {
+                Icon(Icons.Rounded.SaveAlt, contentDescription = null, tint = IceCyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Save Backup to Device", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = onImportBackup,
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraMint.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("backup_sheet_import_button")
+            ) {
+                Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = AuroraMint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Import Backup from File", color = TextPrimary, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(Modifier.height(16.dp))

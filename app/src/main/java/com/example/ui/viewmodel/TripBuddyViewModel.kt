@@ -30,6 +30,8 @@ import com.example.domain.model.VisitingPlace
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
 import com.example.util.ExportFormat
+import com.example.util.ListNoteShareUtil
+import com.example.util.ProjectBackupUtil
 import com.example.util.ReceiptStorageUtil
 import com.example.util.ReminderScheduleResult
 import com.example.util.ReportExporter
@@ -54,6 +56,15 @@ sealed interface ExportUiState {
     data class Ready(val file: File, val format: ExportFormat) : ExportUiState
     data class SavedToDevice(val format: ExportFormat) : ExportUiState
     data class Error(val message: String) : ExportUiState
+}
+
+sealed interface BackupUiState {
+    data object Idle : BackupUiState
+    data class Working(val message: String) : BackupUiState
+    data class ReadyToShare(val file: File, val tourName: String) : BackupUiState
+    data class SavedToDevice(val tourName: String) : BackupUiState
+    data class Imported(val tourId: Long, val tourName: String) : BackupUiState
+    data class Error(val message: String) : BackupUiState
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -834,5 +845,95 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun resetBudgetExportState() {
         _budgetExportState.value = ExportUiState.Idle
+    }
+
+    // Checklist & Notes share text helpers
+    fun buildChecklistShareText(type: ChecklistType): String? {
+        val tour = activeTour.value ?: return null
+        return ListNoteShareUtil.buildChecklistShareText(tour.name, type, checklists.value)
+    }
+
+    fun buildNoteShareText(note: TripNote): String? {
+        val tour = activeTour.value ?: return null
+        return ListNoteShareUtil.buildSingleNoteShareText(tour.name, note)
+    }
+
+    fun buildAllNotesShareText(): String? {
+        val tour = activeTour.value ?: return null
+        return ListNoteShareUtil.buildAllNotesShareText(tour.name, notes.value)
+    }
+
+    // Project backup / share / restore across devices
+    private val _backupState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+    val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
+
+    fun prepareBackupForShare(tourId: Long) {
+        _backupState.value = BackupUiState.Working("Preparing project backup...")
+        viewModelScope.launch {
+            try {
+                val snapshot = repository.exportTourSnapshot(tourId)
+                    ?: throw IllegalStateException("Tour not found.")
+                val file = ProjectBackupUtil.generateBackupFile(getApplication(), snapshot)
+                _backupState.value = BackupUiState.ReadyToShare(file, snapshot.tour.name)
+            } catch (e: Exception) {
+                _backupState.value = BackupUiState.Error(e.localizedMessage ?: "Failed to create backup.")
+            }
+        }
+    }
+
+    fun saveBackupToUri(context: Context, tourId: Long, targetUri: Uri) {
+        _backupState.value = BackupUiState.Working("Saving backup file...")
+        viewModelScope.launch {
+            try {
+                val snapshot = repository.exportTourSnapshot(tourId)
+                    ?: throw IllegalStateException("Tour not found.")
+                val json = ProjectBackupUtil.encodeToJson(snapshot)
+                val out = context.contentResolver.openOutputStream(targetUri)
+                    ?: throw IllegalStateException("Could not open destination file.")
+                out.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                }
+                _backupState.value = BackupUiState.SavedToDevice(snapshot.tour.name)
+            } catch (e: Exception) {
+                _backupState.value = BackupUiState.Error(e.localizedMessage ?: "Failed to save backup file.")
+            }
+        }
+    }
+
+    fun importBackupFromUri(context: Context, sourceUri: Uri) {
+        _backupState.value = BackupUiState.Working("Opening backup project...")
+        viewModelScope.launch {
+            try {
+                val input = context.contentResolver.openInputStream(sourceUri)
+                    ?: throw IllegalStateException("Could not open the selected file.")
+                val rawBytes = input.use { stream ->
+                    val buffer = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0L
+                    while (true) {
+                        val read = stream.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > ProjectBackupUtil.MAX_BACKUP_BYTES) {
+                            throw IllegalArgumentException("Backup file is too large (max 10 MB).")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toByteArray()
+                }
+                val json = rawBytes.toString(Charsets.UTF_8)
+                val snapshot = ProjectBackupUtil.decodeFromJson(json)
+                val newTourId = repository.importTourSnapshot(snapshot)
+                _selectedTourId.value = newTourId
+                refreshAllWeather()
+                _backupState.value = BackupUiState.Imported(newTourId, snapshot.tour.name)
+            } catch (e: Exception) {
+                _backupState.value = BackupUiState.Error(e.localizedMessage ?: "Could not import backup.")
+            }
+        }
+    }
+
+    fun resetBackupState() {
+        _backupState.value = BackupUiState.Idle
     }
 }

@@ -35,14 +35,15 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,12 +125,14 @@ fun DashboardScreen(
     onNavigateToPlanner: () -> Unit,
     onNavigateToChecklists: () -> Unit,
     onNavigateToNotes: () -> Unit,
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (activeTour == null) {
         EmptyTourDashboard(
             onCreateTour = onCreateTour,
             onCreateSampleTour = onCreateSampleTour,
+            onImportBackup = onImportBackup,
             modifier = modifier
         )
         return
@@ -206,8 +209,8 @@ fun DashboardScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SwapHoriz,
-                                    contentDescription = "Switch tour",
+                                    imageVector = Icons.Rounded.Home,
+                                    contentDescription = "Home & tours",
                                     tint = TextPrimary,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -1060,6 +1063,7 @@ private fun HeroMetricTile(
 private fun EmptyTourDashboard(
     onCreateTour: () -> Unit,
     onCreateSampleTour: () -> Unit,
+    onImportBackup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -1138,6 +1142,21 @@ private fun EmptyTourDashboard(
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = SunsetAmber)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Explore Sample Tour", fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onImportBackup,
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, IceCyan.copy(alpha = 0.45f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = IceCyan),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("empty_import_backup_button")
+            ) {
+                Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = IceCyan)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import Project Backup", fontWeight = FontWeight.SemiBold)
             }
         }
     }
