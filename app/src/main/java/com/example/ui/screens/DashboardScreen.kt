@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Button
@@ -81,6 +84,10 @@ import com.example.domain.model.TourRoutePlan
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import com.example.domain.model.totalShareUnits
+import kotlin.math.abs
 import com.example.ui.components.AttendeeAvatar
 import com.example.ui.components.Floating3DArtFrame
 import com.example.ui.components.Frosted3DHeroCard
@@ -91,9 +98,14 @@ import com.example.ui.components.formatMoney
 import com.example.ui.theme.AuroraMint
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
+import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassRecessedFill
+import com.example.ui.theme.GlassSubtleFill
+import com.example.ui.theme.GlassTrackColor
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MonoNumberStyle
+import com.example.ui.theme.OnAccent
 import com.example.ui.theme.SunsetAmber
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -126,6 +138,7 @@ fun DashboardScreen(
     onNavigateToChecklists: () -> Unit,
     onNavigateToNotes: () -> Unit,
     onImportBackup: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (activeTour == null) {
@@ -133,6 +146,7 @@ fun DashboardScreen(
             onCreateTour = onCreateTour,
             onCreateSampleTour = onCreateSampleTour,
             onImportBackup = onImportBackup,
+            onOpenSettings = onOpenSettings,
             modifier = modifier
         )
         return
@@ -204,8 +218,8 @@ fun DashboardScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x24FFFFFF))
-                                    .border(1.dp, Color(0x33FFFFFF), CircleShape),
+                                    .background(GlassSubtleFill)
+                                    .border(1.dp, GlassBorderDim, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -247,8 +261,8 @@ fun DashboardScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0x38051224))
-                        .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(18.dp))
+                        .background(GlassRecessedFill)
+                        .border(1.dp, GlassBorderDim, RoundedCornerShape(18.dp))
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Row(
@@ -290,7 +304,7 @@ fun DashboardScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = Color(0x22FFFFFF), thickness = 1.dp)
+                    HorizontalDivider(color = GlassBorderDim, thickness = 1.dp)
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -319,7 +333,7 @@ fun DashboardScreen(
                                     .padding(horizontal = 12.dp)
                                     .width(1.dp)
                                     .height(30.dp)
-                                    .background(Color(0x26FFFFFF))
+                                    .background(GlassBorderDim)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -346,7 +360,7 @@ fun DashboardScreen(
                                     .padding(horizontal = 12.dp)
                                     .width(1.dp)
                                     .height(30.dp)
-                                    .background(Color(0x26FFFFFF))
+                                    .background(GlassBorderDim)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -378,10 +392,16 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val totalShares = attendees.totalShareUnits()
+                    val hasCustomShares = attendees.any { abs(sanitizeShareWeight(it.shareWeight) - 1.0) > 0.001 }
                     HeroMetricTile(
                         icon = Icons.Rounded.Group,
-                        value = "${attendees.size}",
-                        label = if (attendees.size == 1) "Traveler" else "Travelers",
+                        value = if (hasCustomShares) formatShareWeight(totalShares) else "${attendees.size}",
+                        label = when {
+                            hasCustomShares -> "Total Shares"
+                            attendees.size == 1 -> "Traveler"
+                            else -> "Travelers"
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     HeroMetricTile(
@@ -511,7 +531,7 @@ fun DashboardScreen(
                         LinearProgressIndicator(
                             progress = { animRatio },
                             color = barColor,
-                            trackColor = Color(0x22FFFFFF),
+                            trackColor = GlassTrackColor,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(7.dp)
@@ -590,8 +610,8 @@ fun DashboardScreen(
                                 modifier = Modifier
                                     .width(184.dp)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0x1EFFFFFF))
-                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                    .background(GlassSubtleFill)
+                                    .border(1.dp, GlassBorderDim, RoundedCornerShape(18.dp))
                                     .clickable { onSelectBackdropPlace(place.id) }
                                     .padding(12.dp)
                             ) {
@@ -634,7 +654,7 @@ fun DashboardScreen(
                                         weather == null || weather.isLoading -> {
                                             LinearProgressIndicator(
                                                 color = IceCyan,
-                                                trackColor = Color(0x22FFFFFF),
+                                                trackColor = GlassTrackColor,
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                             Spacer(modifier = Modifier.height(4.dp))
@@ -726,7 +746,7 @@ fun DashboardScreen(
                                 val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                                 val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
                                 drawArc(
-                                    color = Color(0x20FFFFFF),
+                                    color = GlassTrackColor,
                                     startAngle = 0f,
                                     sweepAngle = 360f,
                                     useCenter = false,
@@ -800,7 +820,7 @@ fun DashboardScreen(
                                     LinearProgressIndicator(
                                         progress = { cat.percentage.coerceIn(0f, 1f) },
                                         color = c,
-                                        trackColor = Color(0x1FFFFFFF),
+                                        trackColor = GlassTrackColor,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(5.dp)
@@ -851,7 +871,7 @@ fun DashboardScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0x16FFFFFF))
+                                    .background(GlassSubtleFill)
                                     .clickable { onEditAttendee(ledger.attendee) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -869,6 +889,22 @@ fun DashboardScreen(
                                             style = MaterialTheme.typography.titleMedium,
                                             color = TextPrimary
                                         )
+                                        if (abs(sanitizeShareWeight(ledger.attendee.shareWeight) - 1.0) > 0.001) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(IceCyan.copy(alpha = 0.16f))
+                                                    .border(1.dp, IceCyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "×${formatShareWeight(ledger.attendee.shareWeight)}",
+                                                    style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                                                    color = IceCyan
+                                                )
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Icon(
                                             Icons.Rounded.Edit,
@@ -924,7 +960,7 @@ fun DashboardScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0x1CFFFFFF))
+                                    .background(GlassSubtleFill)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1028,8 +1064,8 @@ private fun HeroMetricTile(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x1AFFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+            .background(GlassSubtleFill)
+            .border(1.dp, GlassBorderDim, RoundedCornerShape(14.dp))
             .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -1064,12 +1100,14 @@ private fun EmptyTourDashboard(
     onCreateTour: () -> Unit,
     onCreateSampleTour: () -> Unit,
     onImportBackup: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center
     ) {
         Frosted3DHeroCard(
@@ -1077,6 +1115,48 @@ private fun EmptyTourDashboard(
             contentPadding = 22.dp,
             modifier = Modifier.widthIn(max = 520.dp)
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(AuroraMint.copy(alpha = 0.16f))
+                        .border(1.dp, AuroraMint.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Created by Ruvi",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AuroraMint,
+                        modifier = Modifier.testTag("welcome_creator_badge")
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("welcome_settings_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(GlassSubtleFill)
+                            .border(1.dp, GlassBorderLight, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Floating3DArtFrame(
                 drawableResId = R.drawable.img_welcome_travel_hero_1797933928208,
                 contentDescription = "Travel Buddy frosted-glass globe with routes, airplane, budget split coin, receipt, weather, and checklist tiles",
@@ -1092,22 +1172,6 @@ private fun EmptyTourDashboard(
                 style = MaterialTheme.typography.headlineMedium,
                 color = TextPrimary
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(AuroraMint.copy(alpha = 0.16f))
-                    .border(1.dp, AuroraMint.copy(alpha = 0.45f), RoundedCornerShape(50))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "Created by Ruvi",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AuroraMint,
-                    modifier = Modifier.testTag("welcome_creator_badge")
-                )
-            }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "Plan multi-day holiday tours, track accommodation, air tickets, bus/train/taxi rides, attractions, entertainment & food, split costs automatically, check relative-date weather, and export Excel, PNG & PDF reports.",
@@ -1117,7 +1181,7 @@ private fun EmptyTourDashboard(
             Spacer(modifier = Modifier.height(22.dp))
             Button(
                 onClick = onCreateTour,
-                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()

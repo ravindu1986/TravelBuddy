@@ -54,6 +54,8 @@ import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
 import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassInputFocused
+import com.example.ui.theme.GlassInputUnfocused
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.SunsetAmber
 import com.example.ui.theme.TextMuted
@@ -168,8 +170,8 @@ fun NotesScreen(
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GlassBorderLight,
                 unfocusedBorderColor = GlassBorderDim,
-                focusedContainerColor = Color(0x18FFFFFF),
-                unfocusedContainerColor = Color(0x12FFFFFF),
+                focusedContainerColor = GlassInputFocused,
+                unfocusedContainerColor = GlassInputUnfocused,
                 focusedTextColor = TextPrimary,
                 unfocusedTextColor = TextPrimary
             ),

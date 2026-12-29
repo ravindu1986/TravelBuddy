@@ -104,6 +104,9 @@ import com.example.domain.model.TourFinancialSummary
 import com.example.domain.model.TourRoutePlan
 import com.example.domain.model.TourSummary
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import com.example.domain.model.totalShareUnits
 import com.example.ui.components.AttendeeAvatar
 import com.example.ui.components.Floating3DArtFrame
 import com.example.ui.components.Frosted3DFlipCard
@@ -117,7 +120,11 @@ import com.example.ui.components.formatMoney
 import com.example.ui.theme.AuroraMint
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
+import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassRecessedFill
+import com.example.ui.theme.GlassSubtleFill
+import com.example.ui.theme.GlassTrackColor
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MonoNumberStyle
 import com.example.ui.theme.SunsetAmber
@@ -354,7 +361,7 @@ fun TourPlannerScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             LinearProgressIndicator(
                                 color = IceCyan,
-                                trackColor = Color(0x22FFFFFF),
+                                trackColor = GlassTrackColor,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -366,8 +373,8 @@ fun TourPlannerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x18FFFFFF))
-                                .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(14.dp))
+                                .background(GlassSubtleFill)
+                                .border(1.dp, GlassBorderDim, RoundedCornerShape(14.dp))
                                 .clickable(onClick = onEditEndpoints)
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .testTag("edit_route_endpoints_bar"),
@@ -433,7 +440,7 @@ fun TourPlannerScreen(
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AuroraMint,
                                     contentColor = DeepOceanBg,
-                                    disabledContainerColor = Color(0x22FFFFFF),
+                                    disabledContainerColor = GlassTrackColor,
                                     disabledContentColor = TextMuted
                                 ),
                                 shape = RoundedCornerShape(14.dp),
@@ -559,7 +566,7 @@ fun TourPlannerScreen(
                                             .background(IceCyan.copy(alpha = 0.16f))
                                             .border(
                                                 1.dp,
-                                                if (isActiveBg) AuroraMint else Color(0x44FFFFFF),
+                                                if (isActiveBg) AuroraMint else GlassBorderDim,
                                                 RoundedCornerShape(16.dp)
                                             ),
                                         contentAlignment = Alignment.Center
@@ -687,7 +694,7 @@ fun TourPlannerScreen(
                                     weather == null || weather.isLoading -> {
                                         LinearProgressIndicator(
                                             color = IceCyan,
-                                            trackColor = Color(0x22FFFFFF),
+                                            trackColor = GlassTrackColor,
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
@@ -728,8 +735,8 @@ fun TourPlannerScreen(
                                                     modifier = Modifier
                                                         .width(134.dp)
                                                         .clip(RoundedCornerShape(16.dp))
-                                                        .background(Color(0x1CFFFFFF))
-                                                        .border(1.dp, Color(0x2CFFFFFF), RoundedCornerShape(16.dp))
+                                                        .background(GlassSubtleFill)
+                                                        .border(1.dp, GlassBorderDim, RoundedCornerShape(16.dp))
                                                         .padding(10.dp)
                                                 ) {
                                                     Column {
@@ -813,8 +820,14 @@ fun TourPlannerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
+                            val totalShares = attendees.totalShareUnits()
+                            val hasCustomShares = attendees.any { abs(sanitizeShareWeight(it.shareWeight) - 1.0) > 0.001 }
                             Text(
-                                text = "Tour Crew (${attendees.size})",
+                                text = if (hasCustomShares) {
+                                    "Tour Crew (${attendees.size} • ${formatShareWeight(totalShares)} shares)"
+                                } else {
+                                    "Tour Crew (${attendees.size})"
+                                },
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = TextPrimary
                             )
@@ -854,7 +867,25 @@ fun TourPlannerScreen(
                             AttendeeAvatar(name = person.name, colorHex = person.avatarColorHex, size = 40.dp)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(person.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(person.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    if (abs(sanitizeShareWeight(person.shareWeight) - 1.0) > 0.001) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(IceCyan.copy(alpha = 0.16f))
+                                                .border(1.dp, IceCyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${formatShareWeight(person.shareWeight)} shares",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = IceCyan
+                                            )
+                                        }
+                                    }
+                                }
                                 if (led != null) {
                                     Text(
                                         text = "Paid ${formatMoney(cur, led.totalContributed)}  •  Share ${formatMoney(cur, led.totalFairShare)}",
@@ -1195,7 +1226,7 @@ fun TourPlannerScreen(
                             LinearProgressIndicator(
                                 progress = { animatedRatio },
                                 color = statusColor,
-                                trackColor = Color(0x26FFFFFF),
+                                trackColor = GlassTrackColor,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(10.dp)
@@ -1457,7 +1488,7 @@ private fun RouteLegConnector(leg: RouteLeg) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(Color(0x280E233F))
+                .background(GlassRecessedFill)
                 .border(1.dp, IceCyan.copy(alpha = 0.45f), RoundedCornerShape(50))
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1501,10 +1532,10 @@ private fun PlannerStopRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x18FFFFFF))
+            .background(GlassSubtleFill)
             .border(
                 1.dp,
-                if (hasReminder) SunsetAmber.copy(alpha = 0.45f) else Color(0x28FFFFFF),
+                if (hasReminder) SunsetAmber.copy(alpha = 0.45f) else GlassBorderDim,
                 RoundedCornerShape(14.dp)
             )
             .clickable { onEdit() }
@@ -1744,7 +1775,7 @@ private fun CategoryComparisonCard(
         LinearProgressIndicator(
             progress = { estFraction },
             color = IceCyan.copy(alpha = 0.78f),
-            trackColor = Color(0x1EFFFFFF),
+            trackColor = GlassTrackColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
@@ -1768,7 +1799,7 @@ private fun CategoryComparisonCard(
         LinearProgressIndicator(
             progress = { actFraction },
             color = if (diff > 0.01 && comparison.estimatedAmount > 0.0) CoralRose else catColor,
-            trackColor = Color(0x1EFFFFFF),
+            trackColor = GlassTrackColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
@@ -1794,8 +1825,8 @@ private fun CategoryComparisonCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                            .background(GlassSubtleFill)
+                            .border(1.dp, GlassBorderDim, RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1897,7 +1928,7 @@ private fun BudgetEstimateItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x18FFFFFF))
+            .background(GlassSubtleFill)
             .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
             .clickable { onEdit() }
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),

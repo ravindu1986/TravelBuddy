@@ -19,6 +19,9 @@ import com.example.domain.model.TourFinanceCalculator
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import com.example.domain.model.totalShareUnits
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
 import com.example.util.CalendarShareUtil
@@ -27,6 +30,8 @@ import com.example.util.ProjectBackupUtil
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
 import com.example.util.capitalizeFirstLetter
+import com.example.util.extractFirstName
+import com.example.util.toFirstNameInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -738,6 +743,102 @@ class ExampleUnitTest {
             "travel_buddy_tour_backup.travelbuddy.json",
             ProjectBackupUtil.suggestedFileName("   ")
         )
+    }
+
+    @Test
+    fun firstNameHelpers_extractAndSanitizeOnlyFirstName() {
+        assertEquals("Ruvi", "ruvi perera".extractFirstName())
+        assertEquals("Kasun", "   kasun   silva  ".extractFirstName())
+        assertEquals("Alice", "Alice".extractFirstName())
+        assertEquals("", "   ".extractFirstName())
+
+        assertEquals("John", "john doe".toFirstNameInput())
+        assertEquals("Maya", "  maya".toFirstNameInput())
+        assertEquals("Nethmi", "nethmi\tperera".toFirstNameInput())
+        assertEquals("", "   ".toFirstNameInput())
+    }
+
+    @Test
+    fun attendeeShareWeight_formatsSanitizesAndWeightsFinanceSummary() {
+        assertEquals("1", formatShareWeight(1.0))
+        assertEquals("3", formatShareWeight(3.0))
+        assertEquals("1.5", formatShareWeight(1.5))
+        assertEquals("2.25", formatShareWeight(2.25))
+        assertEquals(1.0, sanitizeShareWeight(0.0), 0.001)
+        assertEquals(1.0, sanitizeShareWeight(-2.0), 0.001)
+        assertEquals(1.0, sanitizeShareWeight(Double.NaN), 0.001)
+
+        // Father covering family of 4 + solo friend = 5 total shares
+        val father = Attendee(1L, 1L, "Ruvi", 0xFF38BDF8L, shareWeight = 4.0)
+        val friend = Attendee(2L, 1L, "Kasun", 0xFF34D399L, shareWeight = 1.0)
+        val attendees = listOf(father, friend)
+        assertEquals(5.0, attendees.totalShareUnits(), 0.001)
+
+        // Pool deposits: father puts 10,000; friend puts 0. Pool expense: 5,000 split 4:1 (4,000 / 1,000).
+        // Unspent pool = 5,000 -> allocated 4,000 to father, 1,000 to friend.
+        // Father net = 10,000 - 4,000 - 4,000 = +2,000; Friend net = 0 - 1,000 - 1,000 = -2,000.
+        val poolDeposit = ContributionRecord(
+            id = 1L,
+            tourId = 1L,
+            fromAttendeeId = 1L,
+            fromAttendeeName = "Ruvi",
+            toAttendeeId = null,
+            toAttendeeName = null,
+            amount = 10000.0,
+            dayOffset = 0,
+            note = "Kitty",
+            createdAt = 0L
+        )
+        val villa = ExpenseDetail(
+            id = 1L,
+            tourId = 1L,
+            title = "Villa",
+            category = ExpenseCategory.ACCOMMODATION,
+            subCategory = "Villa / Cabin",
+            totalAmount = 5000.0,
+            dayOffset = 0,
+            placeId = null,
+            placeName = null,
+            splitMode = SplitMode.WEIGHTED,
+            paidFromPool = true,
+            notes = "",
+            createdAt = 0L,
+            payers = emptyList(),
+            shares = listOf(
+                ExpenseParticipantShare(1L, "Ruvi", 4000.0, 4.0),
+                ExpenseParticipantShare(2L, "Kasun", 1000.0, 1.0)
+            )
+        )
+        val budgetItems = listOf(
+            BudgetEstimateItem(
+                id = 1L,
+                tourId = 1L,
+                title = "Tour Plan",
+                category = ExpenseCategory.FOOD,
+                subCategory = "Dinner",
+                unitCost = 2000.0,
+                quantity = 5.0,
+                unitLabel = "pax"
+            )
+        )
+
+        val summary = TourFinanceCalculator.calculate(
+            attendees = attendees,
+            expenses = listOf(villa),
+            contributions = listOf(poolDeposit),
+            budgetItems = budgetItems
+        )
+
+        // Total spend = 5,000 across 5 shares -> 1,000 per share
+        assertEquals(1000.0, summary.perPersonAverage, 0.01)
+        // Total estimated = 10,000 across 5 shares -> 2,000 per share
+        assertEquals(2000.0, summary.perPersonEstimatedCost, 0.01)
+
+        val fatherLedger = summary.attendeeLedgers.first { it.attendee.id == 1L }
+        val friendLedger = summary.attendeeLedgers.first { it.attendee.id == 2L }
+        assertEquals(2000.0, fatherLedger.netBalance, 0.01)
+        assertEquals(-2000.0, friendLedger.netBalance, 0.01)
+        assertEquals(0.0, fatherLedger.netBalance + friendLedger.netBalance, 0.01)
     }
 }
 

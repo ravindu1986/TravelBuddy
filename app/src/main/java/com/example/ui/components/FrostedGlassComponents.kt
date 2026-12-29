@@ -88,15 +88,22 @@ import com.example.R
 import com.example.domain.model.ExpenseCategory
 import com.example.domain.model.NoteAccent
 import com.example.ui.theme.AuroraMint
+import com.example.ui.theme.BackdropImageAlpha
+import com.example.ui.theme.BackdropOverlayBottom
+import com.example.ui.theme.BackdropOverlayMid
+import com.example.ui.theme.BackdropOverlayTop
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
 import com.example.ui.theme.FjordSlate
 import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassChipUnselected
 import com.example.ui.theme.GlassFillBottom
 import com.example.ui.theme.GlassFillTop
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MistViolet
+import com.example.ui.theme.NavBarBottomBg
+import com.example.ui.theme.NavBarTopBg
 import com.example.ui.theme.SunsetAmber
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -166,7 +173,7 @@ fun FrostedBackdrop(
                     model = url,
                     contentDescription = "Destination scenic background",
                     contentScale = ContentScale.Crop,
-                    alpha = 0.46f,
+                    alpha = BackdropImageAlpha,
                     placeholder = painterResource(id = R.drawable.img_trip_backdrop_1797412554739),
                     error = painterResource(id = R.drawable.img_trip_backdrop_1797412554739),
                     modifier = blurModifier
@@ -176,7 +183,7 @@ fun FrostedBackdrop(
                     painter = painterResource(id = R.drawable.img_trip_backdrop_1797412554739),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = 0.42f,
+                    alpha = BackdropImageAlpha,
                     modifier = blurModifier
                 )
             }
@@ -220,9 +227,9 @@ fun FrostedBackdrop(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            DeepOceanBg.copy(alpha = 0.42f),
-                            DeepOceanBg.copy(alpha = 0.32f),
-                            DeepOceanBg.copy(alpha = 0.65f)
+                            BackdropOverlayTop,
+                            BackdropOverlayMid,
+                            BackdropOverlayBottom
                         )
                     )
                 )
@@ -509,7 +516,7 @@ fun FrostedActionChip(
     accentColor: Color = IceCyan
 ) {
     val shape = RoundedCornerShape(50)
-    val bgColor = if (selected) accentColor.copy(alpha = 0.26f) else Color(0x16FFFFFF)
+    val bgColor = if (selected) accentColor.copy(alpha = 0.24f) else GlassChipUnselected
     val borderColor = if (selected) accentColor.copy(alpha = 0.85f) else GlassBorderDim
 
     Surface(
@@ -601,7 +608,7 @@ fun FrostedBottomNavBar(
                 .clip(shape)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xD90E233F), Color(0xEB08172B))
+                        colors = listOf(NavBarTopBg, NavBarBottomBg)
                     ),
                     shape
                 )

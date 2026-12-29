@@ -123,8 +123,24 @@ data class Attendee(
     val id: Long,
     val tourId: Long,
     val name: String,
-    val avatarColorHex: Long
+    val avatarColorHex: Long,
+    val shareWeight: Double = 1.0
 )
+
+fun sanitizeShareWeight(weight: Double): Double =
+    if (weight.isFinite() && weight > 0.0) kotlin.math.round(weight * 100.0) / 100.0 else 1.0
+
+fun formatShareWeight(weight: Double): String {
+    val safe = sanitizeShareWeight(weight)
+    return if (abs(safe - safe.toLong().toDouble()) < 0.001) {
+        safe.toLong().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.2f", safe).trimEnd('0').trimEnd('.')
+    }
+}
+
+fun List<Attendee>.totalShareUnits(): Double =
+    sumOf { sanitizeShareWeight(it.shareWeight) }
 
 data class VisitingPlace(
     val id: Long,
@@ -399,7 +415,8 @@ object TourFinanceCalculator {
         val totalTips = expenses.sumOf {
             if (it.category == ExpenseCategory.TIPPING) it.totalAmount else it.tipAmount
         }
-        val perPersonAvg = if (attendees.isNotEmpty()) totalSpend / attendees.size else 0.0
+        val totalShareUnits = attendees.totalShareUnits().takeIf { it > 0.0 } ?: attendees.size.toDouble()
+        val perPersonAvg = if (totalShareUnits > 0.0) totalSpend / totalShareUnits else 0.0
 
         val poolDepositsTotal = contributions.filter { it.toAttendeeId == null }.sumOf { it.amount }
         val poolSpentTotal = expenses.filter { it.paidFromPool }.sumOf { it.totalAmount }
@@ -448,8 +465,12 @@ object TourFinanceCalculator {
 
             // Net position considering direct payments, pool deposits, and direct transfers
             val totalContributed = directPaid + poolDeposit + sent - received
-            // Adjust for unspent pool equally if pool has surplus so individual settlements sum to 0
-            val poolAdjustment = if (attendees.isNotEmpty()) unspentPool / attendees.size else 0.0
+            // Adjust for unspent pool proportionally by each attendee's share weight so settlements sum to 0
+            val poolAdjustment = if (totalShareUnits > 0.0) {
+                unspentPool * (sanitizeShareWeight(person.shareWeight) / totalShareUnits)
+            } else {
+                0.0
+            }
             val net = round2(totalContributed - fairShare - poolAdjustment)
 
             AttendeeLedger(
@@ -522,7 +543,7 @@ object TourFinanceCalculator {
             )
         }.filter { it.estimatedAmount > 0.0 || it.actualAmount > 0.0 }
         val totalEstimatedCost = round2(comparisons.sumOf { it.estimatedAmount })
-        val perPersonEstimatedCost = if (attendees.isNotEmpty()) round2(totalEstimatedCost / attendees.size) else 0.0
+        val perPersonEstimatedCost = if (totalShareUnits > 0.0) round2(totalEstimatedCost / totalShareUnits) else 0.0
 
         return TourFinancialSummary(
             totalSpend = round2(totalSpend),

@@ -33,6 +33,7 @@ import com.example.util.TourBackupSnapshot
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
 import com.example.util.capitalizeFirstLetter
+import com.example.util.extractFirstName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -57,7 +58,15 @@ class TripRepository(private val dao: TripDao) {
 
     fun observeAttendees(tourId: Long): Flow<List<Attendee>> =
         dao.observeAttendees(tourId).map { list ->
-            list.map { Attendee(it.id, it.tourId, it.name, it.avatarColorHex) }
+            list.map {
+                Attendee(
+                    id = it.id,
+                    tourId = it.tourId,
+                    name = it.name.extractFirstName(),
+                    avatarColorHex = it.avatarColorHex,
+                    shareWeight = com.example.domain.model.sanitizeShareWeight(it.shareWeight)
+                )
+            }
         }
 
     fun observePlaces(tourId: Long): Flow<List<VisitingPlace>> =
@@ -160,14 +169,14 @@ class TripRepository(private val dao: TripDao) {
                     payers = (paymentGroup[exp.id] ?: emptyList()).map { p ->
                         ExpensePayer(
                             attendeeId = p.attendeeId,
-                            attendeeName = attendeeMap[p.attendeeId]?.name ?: "Guest",
+                            attendeeName = attendeeMap[p.attendeeId]?.name?.extractFirstName() ?: "Guest",
                             amountPaid = p.amountPaid
                         )
                     },
                     shares = (shareGroup[exp.id] ?: emptyList()).map { s ->
                         ExpenseParticipantShare(
                             attendeeId = s.attendeeId,
-                            attendeeName = attendeeMap[s.attendeeId]?.name ?: "Guest",
+                            attendeeName = attendeeMap[s.attendeeId]?.name?.extractFirstName() ?: "Guest",
                             shareAmount = s.shareAmount,
                             weight = s.weight
                         )
@@ -188,9 +197,9 @@ class TripRepository(private val dao: TripDao) {
                     id = c.id,
                     tourId = c.tourId,
                     fromAttendeeId = c.fromAttendeeId,
-                    fromAttendeeName = map[c.fromAttendeeId]?.name ?: "Guest",
+                    fromAttendeeName = map[c.fromAttendeeId]?.name?.extractFirstName() ?: "Guest",
                     toAttendeeId = c.toAttendeeId,
-                    toAttendeeName = c.toAttendeeId?.let { map[it]?.name ?: "Guest" },
+                    toAttendeeName = c.toAttendeeId?.let { map[it]?.name?.extractFirstName() ?: "Guest" },
                     amount = c.amount,
                     dayOffset = c.dayOffset,
                     note = c.note,
@@ -215,7 +224,7 @@ class TripRepository(private val dao: TripDao) {
                     categoryTag = item.categoryTag,
                     quantity = item.quantity,
                     assignedAttendeeId = item.assignedAttendeeId,
-                    assignedAttendeeName = item.assignedAttendeeId?.let { map[it]?.name },
+                    assignedAttendeeName = item.assignedAttendeeId?.let { map[it]?.name?.extractFirstName() },
                     isCompleted = item.isCompleted,
                     createdAt = item.createdAt
                 )
@@ -233,7 +242,7 @@ class TripRepository(private val dao: TripDao) {
         currencySymbol: String,
         startDate: String,
         endDate: String,
-        attendeeNames: List<String>,
+        attendeeEntries: List<Pair<String, Double>>,
         initialPlaces: List<Triple<String, Int, Int>>,
         startingPoint: String = "",
         endingPoint: String = ""
@@ -258,15 +267,21 @@ class TripRepository(private val dao: TripDao) {
             0xFFF472B6L, // Pink
             0xFF2DD4BFL  // Teal
         )
-        attendeeNames.filter { it.isNotBlank() }.forEachIndexed { idx, personName ->
-            dao.insertAttendee(
-                AttendeeEntity(
-                    tourId = tourId,
-                    name = personName.trim().capitalizeFirstLetter(),
-                    avatarColorHex = palette[idx % palette.size]
+        attendeeEntries
+            .map { (rawName, rawWeight) ->
+                rawName.extractFirstName() to com.example.domain.model.sanitizeShareWeight(rawWeight)
+            }
+            .filter { it.first.isNotBlank() }
+            .forEachIndexed { idx, (personName, shareWeight) ->
+                dao.insertAttendee(
+                    AttendeeEntity(
+                        tourId = tourId,
+                        name = personName,
+                        avatarColorHex = palette[idx % palette.size],
+                        shareWeight = shareWeight
+                    )
                 )
-            )
-        }
+            }
         initialPlaces.filter { it.first.isNotBlank() }.forEachIndexed { idx, (placeName, startDay, endDay) ->
             dao.insertPlace(
                 PlaceEntity(
@@ -308,13 +323,20 @@ class TripRepository(private val dao: TripDao) {
 
     suspend fun deleteTour(tourId: Long) = dao.deleteTour(tourId)
 
-    suspend fun saveAttendee(attendeeId: Long = 0, tourId: Long, name: String, colorHex: Long): Long =
+    suspend fun saveAttendee(
+        attendeeId: Long = 0,
+        tourId: Long,
+        name: String,
+        colorHex: Long,
+        shareWeight: Double = 1.0
+    ): Long =
         dao.insertAttendee(
             AttendeeEntity(
                 id = attendeeId,
                 tourId = tourId,
-                name = name.trim().capitalizeFirstLetter(),
-                avatarColorHex = colorHex
+                name = name.extractFirstName(),
+                avatarColorHex = colorHex,
+                shareWeight = com.example.domain.model.sanitizeShareWeight(shareWeight)
             )
         )
 
@@ -783,7 +805,8 @@ class TripRepository(private val dao: TripDao) {
                 AttendeeEntity(
                     tourId = newTourId,
                     name = a.name.trim().capitalizeFirstLetter(),
-                    avatarColorHex = a.avatarColorHex
+                    avatarColorHex = a.avatarColorHex,
+                    shareWeight = com.example.domain.model.sanitizeShareWeight(a.shareWeight)
                 )
             )
             attendeeIdMap[a.id] = newId

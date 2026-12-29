@@ -111,6 +111,7 @@ object ProjectBackupUtil {
                             put("id", a.id)
                             put("name", a.name)
                             put("avatarColorHex", a.avatarColorHex)
+                            put("shareWeight", a.shareWeight)
                         }
                     )
                 }
@@ -350,12 +351,15 @@ object ProjectBackupUtil {
                 val obj = attendeesArr.optJSONObject(i) ?: continue
                 val name = obj.optString("name", "").trim()
                 if (name.isBlank()) continue
+                val shareWeight = obj.optDouble("shareWeight", 1.0)
+                    .takeIf { it.isFinite() && it > 0.0 } ?: 1.0
                 add(
                     Attendee(
                         id = obj.optLong("id", (i + 1).toLong()),
                         tourId = 0L,
                         name = name,
-                        avatarColorHex = obj.optLong("avatarColorHex", 0xFF38BDF8L)
+                        avatarColorHex = obj.optLong("avatarColorHex", 0xFF38BDF8L),
+                        shareWeight = shareWeight
                     )
                 )
             }

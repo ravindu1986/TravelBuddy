@@ -42,7 +42,8 @@ data class AttendeeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val tourId: Long,
     val name: String,
-    val avatarColorHex: Long
+    val avatarColorHex: Long,
+    val shareWeight: Double = 1.0
 )
 
 @Entity(

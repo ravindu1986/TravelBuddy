@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TripOrigin
@@ -98,6 +99,9 @@ import com.example.domain.model.ReminderLeadOption
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import kotlin.math.abs
 import com.example.ui.components.FrostedActionChip
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.components.categoryColor
@@ -108,8 +112,12 @@ import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
 import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassInputFocused
+import com.example.ui.theme.GlassInputUnfocused
+import com.example.ui.theme.GlassSubtleFill
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MonoNumberStyle
+import com.example.ui.theme.OnAccent
 import com.example.ui.theme.SunsetAmber
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -122,6 +130,8 @@ import com.example.util.ExportFormat
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
 import com.example.util.capitalizeFirstLetter
+import com.example.util.extractFirstName
+import com.example.util.toFirstNameInput
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -132,8 +142,8 @@ import java.util.TimeZone
 private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = IceCyan,
     unfocusedBorderColor = GlassBorderDim,
-    focusedContainerColor = Color(0x16FFFFFF),
-    unfocusedContainerColor = Color(0x10FFFFFF),
+    focusedContainerColor = GlassInputFocused,
+    unfocusedContainerColor = GlassInputUnfocused,
     focusedTextColor = TextPrimary,
     unfocusedTextColor = TextPrimary,
     focusedLabelColor = IceCyan,
@@ -143,26 +153,39 @@ private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateTourDialog(
+    defaultAdminName: String = "",
+    defaultStartLocation: String = "",
+    defaultEndLocation: String = "",
     onDismiss: () -> Unit,
     onCreate: (
         name: String,
         currency: String,
         startDate: String,
         endDate: String,
-        attendees: List<String>,
+        attendees: List<Pair<String, Double>>,
         places: List<Triple<String, Int, Int>>,
         startingPoint: String,
         endingPoint: String
     ) -> Unit
 ) {
+    val cleanDefaultAdmin = remember(defaultAdminName) { defaultAdminName.extractFirstName() }
+    val cleanDefaultStart = remember(defaultStartLocation) { defaultStartLocation.trim().capitalizeFirstLetter() }
+    val cleanDefaultEnd = remember(defaultEndLocation) { defaultEndLocation.trim().capitalizeFirstLetter() }
+    val hasDefaults = cleanDefaultAdmin.isNotBlank() || cleanDefaultStart.isNotBlank() || cleanDefaultEnd.isNotBlank()
+
     var tourName by remember { mutableStateOf("") }
-    var startingPoint by remember { mutableStateOf("") }
-    var endingPoint by remember { mutableStateOf("") }
+    var startingPoint by remember { mutableStateOf(cleanDefaultStart) }
+    var endingPoint by remember { mutableStateOf(cleanDefaultEnd) }
     var currency by remember { mutableStateOf("LKR") }
     var startDate by remember { mutableStateOf(TripDateUtil.todayIso()) }
     var durationDays by remember { mutableIntStateOf(3) }
     var attendeeInput by remember { mutableStateOf("") }
-    val attendeeList = remember { mutableStateListOf<String>() }
+    var attendeeShareInput by remember { mutableStateOf("1") }
+    val attendeeList = remember {
+        mutableStateListOf<Pair<String, Double>>().apply {
+            if (cleanDefaultAdmin.isNotBlank()) add(cleanDefaultAdmin to 1.0)
+        }
+    }
     var placeInput by remember { mutableStateOf("") }
     val placeList = remember { mutableStateListOf<Triple<String, Int, Int>>() }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -206,6 +229,13 @@ fun CreateTourDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (hasDefaults) {
+                    Text(
+                        text = "Pre-filled from Settings — you can edit anytime.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AuroraMint
+                    )
+                }
                 OutlinedTextField(
                     value = tourName,
                     onValueChange = { tourName = it.capitalizeFirstLetter(); errorMsg = null },
@@ -304,35 +334,67 @@ fun CreateTourDialog(
                     ) { Text("+", color = TextPrimary) }
                 }
 
-                // Attendees quick adder
-                Text("Attendees", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                // Attendees quick adder (first name + share count)
+                Text("Attendees (first name & shares)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text(
+                    text = "Set shares > 1 if someone covers multiple people (e.g. 4 for a family).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = attendeeInput,
-                        onValueChange = { attendeeInput = it.capitalizeFirstLetter() },
-                        placeholder = { Text("Add person name", color = TextMuted) },
+                        onValueChange = { attendeeInput = it.toFirstNameInput() },
+                        placeholder = { Text("First name", color = TextMuted) },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         singleLine = true,
                         colors = dialogFieldColors(),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("create_tour_attendee_input")
+                    )
+                    OutlinedTextField(
+                        value = attendeeShareInput,
+                        onValueChange = { input ->
+                            attendeeShareInput = input.filter { it.isDigit() || it == '.' }
+                        },
+                        label = { Text("Shares") },
+                        placeholder = { Text("1", color = TextMuted) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        colors = dialogFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.width(78.dp).testTag("create_tour_attendee_share_input")
                     )
                     Button(
                         onClick = {
-                            if (attendeeInput.isNotBlank()) {
-                                attendeeList.add(attendeeInput.trim().capitalizeFirstLetter())
+                            val first = attendeeInput.extractFirstName()
+                            val parsedShare = attendeeShareInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                            val cleanShare = sanitizeShareWeight(parsedShare)
+                            if (first.isNotBlank()) {
+                                val existingIdx = attendeeList.indexOfFirst { it.first.equals(first, ignoreCase = true) }
+                                if (existingIdx >= 0) {
+                                    attendeeList[existingIdx] = first to cleanShare
+                                } else {
+                                    attendeeList.add(first to cleanShare)
+                                }
                                 attendeeInput = ""
+                                attendeeShareInput = "1"
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                        colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
                         modifier = Modifier.height(48.dp)
                     ) { Icon(Icons.Rounded.Add, contentDescription = "Add attendee") }
                 }
                 if (attendeeList.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        attendeeList.forEachIndexed { idx, name ->
+                        attendeeList.forEachIndexed { idx, (name, share) ->
+                            val chipLabel = if (abs(share - 1.0) > 0.001) {
+                                "$name (${formatShareWeight(share)} shares) ×"
+                            } else {
+                                "$name ×"
+                            }
                             FrostedActionChip(
-                                label = "$name ×",
+                                label = chipLabel,
                                 selected = true,
                                 onClick = { attendeeList.removeAt(idx) }
                             )
@@ -390,8 +452,10 @@ fun CreateTourDialog(
                         errorMsg = "Please enter a tour name."
                         return@Button
                     }
-                    val finalAttendees = if (attendeeInput.isNotBlank()) {
-                        attendeeList + attendeeInput.trim().capitalizeFirstLetter()
+                    val pendingFirst = attendeeInput.extractFirstName()
+                    val pendingShare = sanitizeShareWeight(attendeeShareInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0)
+                    val finalAttendees = if (pendingFirst.isNotBlank() && attendeeList.none { it.first.equals(pendingFirst, ignoreCase = true) }) {
+                        attendeeList + (pendingFirst to pendingShare)
                     } else attendeeList.toList()
                     val finalPlaces = if (placeInput.isNotBlank()) {
                         placeList + Triple(placeInput.trim().capitalizeFirstLetter(), 0, (durationDays - 1).coerceAtLeast(0))
@@ -407,7 +471,7 @@ fun CreateTourDialog(
                         endingPoint.trim().capitalizeFirstLetter()
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
                 modifier = Modifier.testTag("confirm_create_tour_button")
             ) { Text("Create Tour", fontWeight = FontWeight.Bold) }
         },
@@ -429,6 +493,7 @@ fun TourSwitcherSheet(
     onCreateNew: () -> Unit,
     onCreateSample: () -> Unit,
     onImportBackup: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onDeleteTour: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -445,7 +510,38 @@ fun TourSwitcherSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Your Holiday Tours", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Your Holiday Tours",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { onDismiss(); onOpenSettings() },
+                    modifier = Modifier.testTag("switcher_settings_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(GlassSubtleFill)
+                            .border(1.dp, GlassBorderLight, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = IceCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
             tours.forEach { t ->
                 val isCurrent = t.id == activeTourId
                 FrostedGlassCard(
@@ -1279,14 +1375,18 @@ fun ItineraryItemEditorDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttendeeEditorDialog(
     editingAttendee: Attendee?,
     onDismiss: () -> Unit,
-    onSave: (attendeeId: Long, name: String, colorHex: Long) -> Unit
+    onSave: (attendeeId: Long, name: String, colorHex: Long, shareWeight: Double) -> Unit
 ) {
     val palette = listOf(0xFF38BDF8L, 0xFF34D399L, 0xFFFBBF24L, 0xFFFB7185L, 0xFFA78BFAL, 0xFF2DD4BFL)
-    var name by remember(editingAttendee) { mutableStateOf(editingAttendee?.name ?: "") }
+    var name by remember(editingAttendee) { mutableStateOf(editingAttendee?.name?.extractFirstName() ?: "") }
+    var shareText by remember(editingAttendee) {
+        mutableStateOf(formatShareWeight(editingAttendee?.shareWeight ?: 1.0))
+    }
     var selectedColor by remember(editingAttendee) {
         mutableStateOf(editingAttendee?.avatarColorHex ?: palette.first())
     }
@@ -1299,17 +1399,59 @@ fun AttendeeEditorDialog(
         textContentColor = TextSecondary,
         title = { Text(if (editingAttendee == null) "Add Tour Attendee" else "Edit Attendee") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.capitalizeFirstLetter(); errorMsg = null },
-                    label = { Text("Attendee name") },
+                    onValueChange = { name = it.toFirstNameInput(); errorMsg = null },
+                    label = { Text("First name") },
+                    placeholder = { Text("e.g. Ruvi", color = TextMuted) },
+                    supportingText = { Text("First name only", color = TextMuted) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                     singleLine = true,
                     colors = dialogFieldColors(),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().testTag("attendee_name_input")
                 )
+                OutlinedTextField(
+                    value = shareText,
+                    onValueChange = { input ->
+                        shareText = input.filter { it.isDigit() || it == '.' }
+                        errorMsg = null
+                    },
+                    label = { Text("Share count") },
+                    placeholder = { Text("1", color = TextMuted) },
+                    supportingText = {
+                        Text(
+                            "e.g. Enter 4 for a parent paying for a family of 4.",
+                            color = TextMuted
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    colors = dialogFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("attendee_share_input")
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(1.0, 2.0, 3.0, 4.0, 5.0).forEach { preset ->
+                        val parsed = shareText.toDoubleOrNull()
+                        FrostedActionChip(
+                            label = if (preset == 1.0) "1 (Solo)" else "${preset.toInt()} shares",
+                            selected = parsed != null && abs(parsed - preset) < 0.001,
+                            accentColor = IceCyan,
+                            onClick = {
+                                shareText = formatShareWeight(preset)
+                                errorMsg = null
+                            }
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     palette.forEach { hex ->
                         Box(
@@ -1332,13 +1474,24 @@ fun AttendeeEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (name.isBlank()) {
-                        errorMsg = "Enter attendee name."
+                    val firstName = name.extractFirstName()
+                    if (firstName.isBlank()) {
+                        errorMsg = "Enter attendee's first name."
                         return@Button
                     }
-                    onSave(editingAttendee?.id ?: 0L, name, selectedColor)
+                    val parsedShare = shareText.toDoubleOrNull()
+                    if (parsedShare == null || !parsedShare.isFinite() || parsedShare <= 0.0) {
+                        errorMsg = "Enter a share count greater than 0."
+                        return@Button
+                    }
+                    onSave(
+                        editingAttendee?.id ?: 0L,
+                        firstName,
+                        selectedColor,
+                        sanitizeShareWeight(parsedShare)
+                    )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
                 modifier = Modifier.testTag("confirm_save_attendee_button")
             ) { Text(if (editingAttendee == null) "Add" else "Save", fontWeight = FontWeight.Bold) }
         },

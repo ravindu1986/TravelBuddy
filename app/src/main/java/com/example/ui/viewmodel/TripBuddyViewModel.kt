@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.TripDatabase
+import com.example.data.preferences.AppPreferences
+import com.example.data.preferences.AppSettings
 import com.example.data.repository.TourPlanningRepository
 import com.example.data.repository.TripRepository
 import com.example.data.repository.WeatherRepository
@@ -27,6 +29,8 @@ import com.example.domain.model.TourRoutePlan
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.totalShareUnits
+import kotlin.math.roundToInt
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
 import com.example.util.ExportFormat
@@ -73,6 +77,19 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = TripRepository(TripDatabase.getInstance(application).tripDao())
     private val weatherRepository = WeatherRepository()
     private val planningRepository = TourPlanningRepository()
+    private val appPreferences = AppPreferences(application)
+
+    private val _appSettings = MutableStateFlow(appPreferences.loadSettings())
+    val appSettings: StateFlow<AppSettings> = _appSettings.asStateFlow()
+
+    fun setDarkMode(isDarkMode: Boolean) {
+        appPreferences.saveDarkMode(isDarkMode)
+        _appSettings.value = _appSettings.value.copy(isDarkMode = isDarkMode)
+    }
+
+    fun saveAdminProfile(adminName: String, startLocation: String, endLocation: String) {
+        _appSettings.value = appPreferences.saveAdminProfile(adminName, startLocation, endLocation)
+    }
 
     val allTours: StateFlow<List<TourSummary>> = repository.allTours
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -360,7 +377,7 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         currencySymbol: String,
         startDate: String,
         endDate: String,
-        attendeeNames: List<String>,
+        attendeeEntries: List<Pair<String, Double>>,
         initialPlaces: List<Triple<String, Int, Int>>,
         startingPoint: String = "",
         endingPoint: String = ""
@@ -371,7 +388,7 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                 currencySymbol = currencySymbol,
                 startDate = startDate,
                 endDate = endDate,
-                attendeeNames = attendeeNames,
+                attendeeEntries = attendeeEntries,
                 initialPlaces = initialPlaces,
                 startingPoint = startingPoint,
                 endingPoint = endingPoint
@@ -417,10 +434,10 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun saveAttendee(attendeeId: Long = 0, name: String, colorHex: Long) {
+    fun saveAttendee(attendeeId: Long = 0, name: String, colorHex: Long, shareWeight: Double = 1.0) {
         val tourId = activeTour.value?.id ?: return
         viewModelScope.launch {
-            repository.saveAttendee(attendeeId, tourId, name, colorHex)
+            repository.saveAttendee(attendeeId, tourId, name, colorHex, shareWeight)
         }
     }
 
@@ -802,7 +819,7 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         return BudgetReportExporter.buildShareText(
             BudgetReportPayload(
                 tour = tour,
-                attendeeCount = attendees.value.size,
+                attendeeCount = attendees.value.totalShareUnits().roundToInt().coerceAtLeast(attendees.value.size),
                 budgetItems = budgetEstimateItems.value,
                 summary = financialSummary.value
             )
@@ -816,7 +833,7 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val payload = BudgetReportPayload(
                     tour = tour,
-                    attendeeCount = attendees.value.size,
+                    attendeeCount = attendees.value.totalShareUnits().roundToInt().coerceAtLeast(attendees.value.size),
                     budgetItems = budgetEstimateItems.value,
                     summary = financialSummary.value
                 )

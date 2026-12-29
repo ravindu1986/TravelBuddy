@@ -56,6 +56,9 @@ import com.example.ui.components.FrostedGlassCard
 import com.example.ui.theme.AuroraMint
 import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
+import com.example.ui.theme.GlassBorderDim
+import com.example.ui.theme.GlassSubtleFill
+import com.example.ui.theme.GlassTrackColor
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.SunsetAmber
 import com.example.ui.theme.TextMuted
@@ -187,7 +190,7 @@ fun ChecklistsScreen(
         LinearProgressIndicator(
             progress = { progress },
             color = if (activeType == ChecklistType.TODO) IceCyan else SunsetAmber,
-            trackColor = Color(0x1EFFFFFF),
+            trackColor = GlassTrackColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)
@@ -258,8 +261,8 @@ fun ChecklistsScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0x1EFFFFFF))
-                                            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(8.dp))
+                                            .background(GlassSubtleFill)
+                                            .border(1.dp, GlassBorderDim, RoundedCornerShape(8.dp))
                                             .padding(horizontal = 7.dp, vertical = 2.dp)
                                     ) {
                                         Text(

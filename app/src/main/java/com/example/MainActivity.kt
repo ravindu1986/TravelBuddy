@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,6 +56,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -80,6 +83,10 @@ import com.example.domain.model.TourFinanceCalculator
 import com.example.domain.model.TourSummary
 import com.example.domain.model.TripNote
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.sanitizeShareWeight
+import com.example.domain.model.totalShareUnits
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.example.ui.components.FrostedBackdrop
 import com.example.ui.components.FrostedBottomNavBar
 import com.example.ui.components.NavTabItem
@@ -104,9 +111,11 @@ import com.example.ui.screens.ProjectBackupSheet
 import com.example.ui.screens.ReceiptViewerDialog
 import com.example.ui.screens.RouteEndpointsDialog
 import com.example.ui.screens.ScheduleReminderAndCalendarDialog
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TourPlannerScreen
 import com.example.ui.screens.TourSwitcherSheet
 import com.example.ui.theme.IceCyan
+import com.example.ui.theme.NavRailBg
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TripBuddyTheme
@@ -135,8 +144,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            TripBuddyTheme {
-                TripBuddyApp()
+            val sharedViewModel: TripBuddyViewModel = viewModel()
+            val appSettings by sharedViewModel.appSettings.collectAsStateWithLifecycle()
+            TripBuddyTheme(darkTheme = appSettings.isDarkMode) {
+                TripBuddyApp(viewModel = sharedViewModel)
             }
         }
     }
@@ -147,6 +158,17 @@ fun TripBuddyApp(
     viewModel: TripBuddyViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    SideEffect {
+        val window = (view.context as? ComponentActivity)?.window
+        if (window != null) {
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.isAppearanceLightStatusBars = !appSettings.isDarkMode
+            controller.isAppearanceLightNavigationBars = !appSettings.isDarkMode
+        }
+    }
+
     val allTours by viewModel.allTours.collectAsStateWithLifecycle()
     val activeTour by viewModel.activeTour.collectAsStateWithLifecycle()
     val attendees by viewModel.attendees.collectAsStateWithLifecycle()
@@ -168,6 +190,7 @@ fun TripBuddyApp(
     val backupState by viewModel.backupState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(TripTabRoutes.DASHBOARD) }
+    var showSettings by remember { mutableStateOf(false) }
 
     // Modal states
     var showCreateTour by remember { mutableStateOf(false) }
@@ -314,8 +337,11 @@ fun TripBuddyApp(
         }
     }
 
-    // Back navigation returns to Dashboard when on secondary tabs
-    BackHandler(enabled = currentTab != TripTabRoutes.DASHBOARD) {
+    // Back navigation returns from Settings or to Dashboard when on secondary tabs
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
+    BackHandler(enabled = !showSettings && currentTab != TripTabRoutes.DASHBOARD) {
         currentTab = TripTabRoutes.DASHBOARD
     }
 
@@ -337,7 +363,7 @@ fun TripBuddyApp(
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    if (!useRail && activeTour != null) {
+                    if (!useRail && activeTour != null && !showSettings) {
                         FrostedBottomNavBar(
                             items = navItems,
                             selectedRoute = currentTab,
@@ -352,9 +378,9 @@ fun TripBuddyApp(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(innerPadding)
                 ) {
-                    if (useRail && activeTour != null) {
+                    if (useRail && activeTour != null && !showSettings) {
                         NavigationRail(
-                            containerColor = Color(0xCC0A1B30),
+                            containerColor = NavRailBg,
                             contentColor = TextPrimary,
                             modifier = Modifier.fillMaxHeight()
                         ) {
@@ -389,7 +415,16 @@ fun TripBuddyApp(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        AnimatedContent(
+                        if (showSettings) {
+                            SettingsScreen(
+                                settings = appSettings,
+                                onToggleDarkMode = { viewModel.setDarkMode(it) },
+                                onSaveProfile = { name, start, end ->
+                                    viewModel.saveAdminProfile(name, start, end)
+                                },
+                                onBack = { showSettings = false }
+                            )
+                        } else AnimatedContent(
                             targetState = currentTab,
                             transitionSpec = {
                                 (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240)) +
@@ -416,6 +451,7 @@ fun TripBuddyApp(
                                     onImportBackup = {
                                         openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                     },
+                                    onOpenSettings = { showSettings = true },
                                     onAddExpense = {
                                         editingExpense = null
                                         showExpenseEditor = true
@@ -569,14 +605,24 @@ fun TripBuddyApp(
                                             val payers = attendees.firstOrNull()?.let {
                                                 listOf(ExpensePayer(it.id, it.name, total))
                                             }.orEmpty()
-                                            val shares = if (attendees.isEmpty()) {
+                                            val hasCustomShares = attendees.any {
+                                                abs(sanitizeShareWeight(it.shareWeight) - 1.0) > 0.001
+                                            }
+                                            val totalWeight = attendees.totalShareUnits()
+                                            val shares = if (attendees.isEmpty() || totalWeight <= 0.0) {
                                                 emptyList()
                                             } else {
-                                                val per = TourFinanceCalculator.round2(total / attendees.size)
-                                                val rem = TourFinanceCalculator.round2(total - per * attendees.size)
+                                                var running = 0.0
                                                 attendees.mapIndexed { idx, att ->
-                                                    val amt = if (idx == 0) TourFinanceCalculator.round2(per + rem) else per
-                                                    ExpenseParticipantShare(att.id, att.name, amt, 1.0)
+                                                    val w = sanitizeShareWeight(att.shareWeight)
+                                                    val amt = if (idx == attendees.lastIndex) {
+                                                        TourFinanceCalculator.round2(total - running)
+                                                    } else {
+                                                        val calc = TourFinanceCalculator.round2(total * (w / totalWeight))
+                                                        running += calc
+                                                        calc
+                                                    }
+                                                    ExpenseParticipantShare(att.id, att.name, amt, w)
                                                 }
                                             }
                                             editingExpense = ExpenseDetail(
@@ -590,7 +636,7 @@ fun TripBuddyApp(
                                                 dayOffset = item.dayOffset ?: 0,
                                                 placeId = item.placeId,
                                                 placeName = item.placeName,
-                                                splitMode = SplitMode.EQUAL,
+                                                splitMode = if (hasCustomShares) SplitMode.WEIGHTED else SplitMode.EQUAL,
                                                 paidFromPool = false,
                                                 notes = item.notes,
                                                 receiptPhotoPath = null,
@@ -676,6 +722,9 @@ fun TripBuddyApp(
     // Dialogs & Sheets
     if (showCreateTour) {
         CreateTourDialog(
+            defaultAdminName = appSettings.adminName,
+            defaultStartLocation = appSettings.defaultStartLocation,
+            defaultEndLocation = appSettings.defaultEndLocation,
             onDismiss = { showCreateTour = false },
             onCreate = { name, currency, start, end, attList, placeList, startingPoint, endingPoint ->
                 viewModel.createTour(
@@ -683,7 +732,7 @@ fun TripBuddyApp(
                     currencySymbol = currency,
                     startDate = start,
                     endDate = end,
-                    attendeeNames = attList,
+                    attendeeEntries = attList,
                     initialPlaces = placeList,
                     startingPoint = startingPoint,
                     endingPoint = endingPoint
@@ -720,6 +769,7 @@ fun TripBuddyApp(
             onImportBackup = {
                 openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
+            onOpenSettings = { showSettings = true },
             onDeleteTour = { viewModel.deleteTour(it) },
             onDismiss = { showTourSwitcher = false }
         )
@@ -904,8 +954,8 @@ fun TripBuddyApp(
         AttendeeEditorDialog(
             editingAttendee = editingAttendee,
             onDismiss = { showAttendeeEditor = false; editingAttendee = null },
-            onSave = { attendeeId, name, colorHex ->
-                viewModel.saveAttendee(attendeeId, name, colorHex)
+            onSave = { attendeeId, name, colorHex, shareWeight ->
+                viewModel.saveAttendee(attendeeId, name, colorHex, shareWeight)
                 showAttendeeEditor = false
                 editingAttendee = null
             }
@@ -916,7 +966,7 @@ fun TripBuddyApp(
         BudgetEstimateEditorDialog(
             tour = currentTour,
             places = places,
-            attendeeCount = attendees.size.coerceAtLeast(1),
+            attendeeCount = attendees.totalShareUnits().roundToInt().coerceAtLeast(1),
             initialCategory = budgetDefaultCategory,
             editingItem = editingBudgetItem,
             onDismiss = { showBudgetItemEditor = false; editingBudgetItem = null },

@@ -73,6 +73,10 @@ import com.example.domain.model.SplitMode
 import com.example.domain.model.TourFinanceCalculator
 import com.example.domain.model.TourSummary
 import com.example.domain.model.VisitingPlace
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import com.example.domain.model.totalShareUnits
+import kotlin.math.roundToInt
 import com.example.ui.components.FrostedActionChip
 import com.example.ui.components.categoryColor
 import com.example.ui.components.formatMoney
@@ -81,6 +85,9 @@ import com.example.ui.theme.CoralRose
 import com.example.ui.theme.DeepOceanBg
 import com.example.ui.theme.GlassBorderDim
 import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassInputFocused
+import com.example.ui.theme.GlassInputUnfocused
+import com.example.ui.theme.GlassSubtleFill
 import com.example.ui.theme.IceCyan
 import com.example.ui.theme.MonoNumberStyle
 import com.example.ui.theme.TextMuted
@@ -201,7 +208,9 @@ fun ExpenseEditorSheet(
         )
     }
     var ticketFareText by remember { mutableStateOf("") }
-    var ticketCountText by remember { mutableStateOf(attendees.size.coerceAtLeast(1).toString()) }
+    var ticketCountText by remember {
+        mutableStateOf(attendees.totalShareUnits().roundToInt().coerceAtLeast(1).toString())
+    }
     var ticketTaxesText by remember { mutableStateOf("") }
     var selectedDayOffsets by remember {
         mutableStateOf(
@@ -233,7 +242,14 @@ fun ExpenseEditorSheet(
         }
     }
 
-    var splitMode by remember { mutableStateOf(editingExpense?.splitMode ?: SplitMode.EQUAL) }
+    val hasCustomDefaultShares = remember(attendees) {
+        attendees.any { abs(sanitizeShareWeight(it.shareWeight) - 1.0) > 0.001 }
+    }
+    var splitMode by remember {
+        mutableStateOf(
+            editingExpense?.splitMode ?: if (hasCustomDefaultShares) SplitMode.WEIGHTED else SplitMode.EQUAL
+        )
+    }
     val selectedForEqual = remember {
         mutableStateMapOf<Long, Boolean>().apply {
             val existingIds = editingExpense?.shares?.map { it.attendeeId }?.toSet()
@@ -246,7 +262,7 @@ fun ExpenseEditorSheet(
         mutableStateMapOf<Long, String>().apply {
             attendees.forEach { a ->
                 val existing = editingExpense?.shares?.firstOrNull { it.attendeeId == a.id }?.weight
-                put(a.id, if (existing != null) String.format(Locale.US, "%.1f", existing) else "1")
+                put(a.id, formatShareWeight(existing ?: a.shareWeight))
             }
         }
     }
@@ -264,8 +280,8 @@ fun ExpenseEditorSheet(
     val textFieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = IceCyan,
         unfocusedBorderColor = GlassBorderDim,
-        focusedContainerColor = Color(0x16FFFFFF),
-        unfocusedContainerColor = Color(0x10FFFFFF),
+        focusedContainerColor = GlassInputFocused,
+        unfocusedContainerColor = GlassInputUnfocused,
         focusedTextColor = TextPrimary,
         unfocusedTextColor = TextPrimary,
         focusedLabelColor = IceCyan,
@@ -672,7 +688,7 @@ fun ExpenseEditorSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x16FFFFFF))
+                            .background(GlassSubtleFill)
                             .border(1.dp, GlassBorderDim, RoundedCornerShape(16.dp))
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -727,7 +743,7 @@ fun ExpenseEditorSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x16FFFFFF))
+                    .background(GlassSubtleFill)
                     .border(1.dp, GlassBorderDim, RoundedCornerShape(16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -751,15 +767,42 @@ fun ExpenseEditorSheet(
                         }
                     }
                     SplitMode.WEIGHTED -> {
+                        val totalWeights = attendees.sumOf {
+                            (weightInputs[it.id]?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                        }
+                        if (totalWeights > 0.0) {
+                            Text(
+                                text = "Total shares: ${formatShareWeight(totalWeights)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = IceCyan
+                            )
+                        }
                         attendees.forEach { att ->
+                            val w = (weightInputs[att.id]?.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+                            val previewAmt = if (parsedAmount > 0.0 && totalWeights > 0.0 && w > 0.0) {
+                                parsedAmount * (w / totalWeights)
+                            } else {
+                                0.0
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(att.name, modifier = Modifier.weight(1f), color = TextPrimary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(att.name, color = TextPrimary)
+                                    if (previewAmt > 0.0) {
+                                        Text(
+                                            text = formatMoney(tour.currencySymbol, previewAmt),
+                                            style = MaterialTheme.typography.labelSmall.merge(MonoNumberStyle),
+                                            color = AuroraMint
+                                        )
+                                    }
+                                }
                                 OutlinedTextField(
-                                    value = weightInputs[att.id] ?: "1",
-                                    onValueChange = { weightInputs[att.id] = it },
+                                    value = weightInputs[att.id] ?: formatShareWeight(att.shareWeight),
+                                    onValueChange = { input ->
+                                        weightInputs[att.id] = input.filter { it.isDigit() || it == '.' }
+                                    },
                                     label = { Text("Shares") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
@@ -862,7 +905,7 @@ fun ExpenseEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x16FFFFFF))
+                        .background(GlassSubtleFill)
                         .border(1.dp, GlassBorderLight, RoundedCornerShape(16.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -929,7 +972,7 @@ fun ExpenseEditorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0x14FFFFFF))
+                        .background(GlassSubtleFill)
                         .border(1.dp, GlassBorderDim, RoundedCornerShape(16.dp))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
