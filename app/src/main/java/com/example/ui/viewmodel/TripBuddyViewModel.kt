@@ -461,6 +461,72 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun observeAttendeesForTour(tourId: Long) = repository.observeAttendees(tourId)
+
+    fun observePlacesForTour(tourId: Long) = repository.observePlaces(tourId)
+
+    fun updateTourWithDetails(
+        tour: TourSummary,
+        initialAttendees: List<Attendee>,
+        updatedAttendees: List<Attendee>,
+        initialPlaces: List<VisitingPlace>,
+        updatedPlaces: List<VisitingPlace>
+    ) {
+        viewModelScope.launch {
+            repository.updateTour(tour)
+            val keptAttendeeIds = updatedAttendees.filter { it.id > 0L }.map { it.id }.toSet()
+            initialAttendees.filter { it.id !in keptAttendeeIds }.forEach { removed ->
+                repository.deleteAttendee(removed.id)
+            }
+            val palette = listOf(
+                0xFF38BDF8L,
+                0xFF34D399L,
+                0xFFFBBF24L,
+                0xFFFB7185L,
+                0xFFA78BFAL,
+                0xFF60A5FAL,
+                0xFFF472B6L,
+                0xFF2DD4BFL
+            )
+            val originalAttendeeMap = initialAttendees.associateBy { it.id }
+            updatedAttendees.forEachIndexed { idx, att ->
+                val orig = originalAttendeeMap[att.id]
+                if (att.id <= 0L || orig == null || orig.name != att.name || orig.shareWeight != att.shareWeight) {
+                    repository.saveAttendee(
+                        attendeeId = if (att.id > 0L) att.id else 0L,
+                        tourId = tour.id,
+                        name = att.name,
+                        colorHex = if (att.avatarColorHex != 0L) att.avatarColorHex else palette[idx % palette.size],
+                        shareWeight = att.shareWeight
+                    )
+                }
+            }
+
+            val keptPlaceIds = updatedPlaces.filter { it.id > 0L }.map { it.id }.toSet()
+            initialPlaces.filter { it.id !in keptPlaceIds }.forEach { removed ->
+                repository.deletePlace(removed.id)
+            }
+            updatedPlaces.forEachIndexed { idx, place ->
+                if (place.id <= 0L) {
+                    repository.savePlace(
+                        placeId = 0L,
+                        tourId = tour.id,
+                        name = place.name,
+                        startDayOffset = place.startDayOffset,
+                        endDayOffset = place.endDayOffset,
+                        notes = place.notes,
+                        sortOrder = idx
+                    )
+                }
+            }
+
+            fetchedWeatherKeys.clear()
+            if (activeTour.value?.id == tour.id) {
+                TripReminderScheduler.rescheduleTourReminders(getApplication(), tour, itineraryItems.value)
+            }
+        }
+    }
+
     fun saveItineraryItem(
         itemId: Long = 0,
         dayOffset: Int,

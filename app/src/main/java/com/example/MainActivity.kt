@@ -743,11 +743,25 @@ fun TripBuddyApp(
     }
 
     editingTour?.let { tourToEdit ->
+        val editAttendees by remember(tourToEdit.id) {
+            viewModel.observeAttendeesForTour(tourToEdit.id)
+        }.collectAsStateWithLifecycle(initialValue = if (activeTour?.id == tourToEdit.id) attendees else emptyList())
+        val editPlaces by remember(tourToEdit.id) {
+            viewModel.observePlacesForTour(tourToEdit.id)
+        }.collectAsStateWithLifecycle(initialValue = if (activeTour?.id == tourToEdit.id) places else emptyList())
         EditTourDialog(
             tour = tourToEdit,
+            existingAttendees = editAttendees,
+            existingPlaces = editPlaces,
             onDismiss = { editingTour = null },
-            onSave = { updated ->
-                viewModel.updateTour(updated)
+            onSave = { updated, updatedAttendees, updatedPlaces ->
+                viewModel.updateTourWithDetails(
+                    tour = updated,
+                    initialAttendees = editAttendees,
+                    updatedAttendees = updatedAttendees,
+                    initialPlaces = editPlaces,
+                    updatedPlaces = updatedPlaces
+                )
                 editingTour = null
             }
         )

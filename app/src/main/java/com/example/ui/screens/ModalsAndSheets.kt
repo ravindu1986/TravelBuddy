@@ -236,6 +236,7 @@ fun CreateTourDialog(
                         color = AuroraMint
                     )
                 }
+                // 1. Tour name
                 OutlinedTextField(
                     value = tourName,
                     onValueChange = { tourName = it.capitalizeFirstLetter(); errorMsg = null },
@@ -248,54 +249,7 @@ fun CreateTourDialog(
                     modifier = Modifier.fillMaxWidth().testTag("tour_name_input")
                 )
 
-                OutlinedTextField(
-                    value = startingPoint,
-                    onValueChange = { startingPoint = it.capitalizeFirstLetter(); errorMsg = null },
-                    label = { Text("Starting point") },
-                    placeholder = { Text("e.g. Colombo, Airport, Home", color = TextMuted) },
-                    leadingIcon = { Icon(Icons.Rounded.TripOrigin, contentDescription = null, tint = AuroraMint) },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    singleLine = true,
-                    colors = dialogFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("tour_starting_point_input")
-                )
-
-                OutlinedTextField(
-                    value = endingPoint,
-                    onValueChange = { endingPoint = it.capitalizeFirstLetter() },
-                    label = { Text("End point (optional)") },
-                    placeholder = { Text("Leave blank or tap Same as start", color = TextMuted) },
-                    leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, tint = SunsetAmber) },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    singleLine = true,
-                    colors = dialogFieldColors(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("tour_ending_point_input")
-                )
-                if (startingPoint.isNotBlank()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FrostedActionChip(
-                            label = "Same as start (Round trip)",
-                            selected = endingPoint.equals(startingPoint.trim(), ignoreCase = true),
-                            accentColor = AuroraMint,
-                            onClick = { endingPoint = startingPoint.trim().capitalizeFirstLetter() },
-                            modifier = Modifier.testTag("create_tour_same_as_start_chip")
-                        )
-                    }
-                }
-
-                Text("Currency", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("LKR", "$", "€", "£", "¥").forEach { sym ->
-                        FrostedActionChip(
-                            label = sym,
-                            selected = currency == sym,
-                            onClick = { currency = sym }
-                        )
-                    }
-                }
-
+                // 2. Start date
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -316,11 +270,12 @@ fun CreateTourDialog(
                     }
                 }
 
+                // 3. Number of days
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Days:", color = TextSecondary, modifier = Modifier.weight(1f))
+                    Text("Number of days:", color = TextSecondary, modifier = Modifier.weight(1f))
                     OutlinedButton(
                         onClick = { if (durationDays > 1) durationDays-- },
                         border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
@@ -334,7 +289,7 @@ fun CreateTourDialog(
                     ) { Text("+", color = TextPrimary) }
                 }
 
-                // Attendees quick adder (first name + share count)
+                // 4. Attendees (first name + share count)
                 Text("Attendees (first name & shares)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                 Text(
                     text = "Set shares > 1 if someone covers multiple people (e.g. 4 for a family).",
@@ -402,8 +357,8 @@ fun CreateTourDialog(
                     }
                 }
 
-                // Visiting places quick adder
-                Text("Visiting Places (optional)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                // 5. Places
+                Text("Places (optional)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = placeInput,
@@ -413,7 +368,7 @@ fun CreateTourDialog(
                         singleLine = true,
                         colors = dialogFieldColors(),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("create_tour_place_input")
                     )
                     Button(
                         onClick = {
@@ -437,6 +392,56 @@ fun CreateTourDialog(
                                 onClick = { placeList.removeAt(idx) }
                             )
                         }
+                    }
+                }
+
+                // 6. Starting point
+                OutlinedTextField(
+                    value = startingPoint,
+                    onValueChange = { startingPoint = it.capitalizeFirstLetter(); errorMsg = null },
+                    label = { Text("Starting point") },
+                    placeholder = { Text("e.g. Colombo, Airport, Home", color = TextMuted) },
+                    leadingIcon = { Icon(Icons.Rounded.TripOrigin, contentDescription = null, tint = AuroraMint) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    colors = dialogFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("tour_starting_point_input")
+                )
+
+                // 7. End point
+                OutlinedTextField(
+                    value = endingPoint,
+                    onValueChange = { endingPoint = it.capitalizeFirstLetter() },
+                    label = { Text("End point (optional)") },
+                    placeholder = { Text("Leave blank or tap Same as start", color = TextMuted) },
+                    leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, tint = SunsetAmber) },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    singleLine = true,
+                    colors = dialogFieldColors(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("tour_ending_point_input")
+                )
+                if (startingPoint.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FrostedActionChip(
+                            label = "Same as start (Round trip)",
+                            selected = endingPoint.equals(startingPoint.trim(), ignoreCase = true),
+                            accentColor = AuroraMint,
+                            onClick = { endingPoint = startingPoint.trim().capitalizeFirstLetter() },
+                            modifier = Modifier.testTag("create_tour_same_as_start_chip")
+                        )
+                    }
+                }
+
+                Text("Currency", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("LKR", "$", "€", "£", "¥").forEach { sym ->
+                        FrostedActionChip(
+                            label = sym,
+                            selected = currency == sym,
+                            onClick = { currency = sym }
+                        )
                     }
                 }
 
@@ -817,8 +822,14 @@ fun AddContributionDialog(
 @Composable
 fun EditTourDialog(
     tour: TourSummary,
+    existingAttendees: List<Attendee> = emptyList(),
+    existingPlaces: List<VisitingPlace> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (TourSummary) -> Unit
+    onSave: (
+        updatedTour: TourSummary,
+        updatedAttendees: List<Attendee>,
+        updatedPlaces: List<VisitingPlace>
+    ) -> Unit
 ) {
     var name by remember { mutableStateOf(tour.name) }
     var startingPoint by remember { mutableStateOf(tour.startingPoint) }
@@ -827,6 +838,15 @@ fun EditTourDialog(
     var startDate by remember { mutableStateOf(tour.startDate) }
     var durationDays by remember {
         mutableIntStateOf(TripDateUtil.totalDaysInclusive(tour.startDate, tour.endDate).coerceIn(1, 30))
+    }
+    var attendeeInput by remember { mutableStateOf("") }
+    var attendeeShareInput by remember { mutableStateOf("1") }
+    val attendeeList = remember(existingAttendees) {
+        mutableStateListOf<Attendee>().apply { addAll(existingAttendees) }
+    }
+    var placeInput by remember { mutableStateOf("") }
+    val placeList = remember(existingPlaces) {
+        mutableStateListOf<VisitingPlace>().apply { addAll(existingPlaces) }
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -869,6 +889,7 @@ fun EditTourDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // 1. Tour name
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.capitalizeFirstLetter(); errorMsg = null },
@@ -880,6 +901,174 @@ fun EditTourDialog(
                     modifier = Modifier.fillMaxWidth().testTag("edit_tour_name_input")
                 )
 
+                // 2. Start date
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Start: ${TripDateUtil.formatShortDate(startDate)}", color = TextPrimary)
+                        Text("$durationDays days (until ${TripDateUtil.formatShortDate(endDate)})", style = MaterialTheme.typography.labelSmall, color = IceCyan)
+                    }
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, null, tint = IceCyan)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Date", color = TextPrimary)
+                    }
+                }
+
+                // 3. Number of days
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Number of days:", color = TextSecondary, modifier = Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = { if (durationDays > 1) durationDays-- },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
+                        modifier = Modifier.height(48.dp)
+                    ) { Text("-", color = TextPrimary) }
+                    Text("$durationDays", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    OutlinedButton(
+                        onClick = { if (durationDays < 30) durationDays++ },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
+                        modifier = Modifier.height(48.dp)
+                    ) { Text("+", color = TextPrimary) }
+                }
+
+                // 4. Attendees (first name + share count)
+                Text("Attendees (first name & shares)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Text(
+                    text = "Set shares > 1 if someone covers multiple people (e.g. 4 for a family).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = attendeeInput,
+                        onValueChange = { attendeeInput = it.toFirstNameInput() },
+                        placeholder = { Text("First name", color = TextMuted) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        singleLine = true,
+                        colors = dialogFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("edit_tour_attendee_input")
+                    )
+                    OutlinedTextField(
+                        value = attendeeShareInput,
+                        onValueChange = { input ->
+                            attendeeShareInput = input.filter { it.isDigit() || it == '.' }
+                        },
+                        label = { Text("Shares") },
+                        placeholder = { Text("1", color = TextMuted) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        colors = dialogFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.width(78.dp).testTag("edit_tour_attendee_share_input")
+                    )
+                    Button(
+                        onClick = {
+                            val first = attendeeInput.extractFirstName()
+                            val parsedShare = attendeeShareInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+                            val cleanShare = sanitizeShareWeight(parsedShare)
+                            if (first.isNotBlank()) {
+                                val existingIdx = attendeeList.indexOfFirst { it.name.equals(first, ignoreCase = true) }
+                                if (existingIdx >= 0) {
+                                    attendeeList[existingIdx] = attendeeList[existingIdx].copy(
+                                        name = first,
+                                        shareWeight = cleanShare
+                                    )
+                                } else {
+                                    attendeeList.add(
+                                        Attendee(
+                                            id = 0L,
+                                            tourId = tour.id,
+                                            name = first,
+                                            avatarColorHex = 0L,
+                                            shareWeight = cleanShare
+                                        )
+                                    )
+                                }
+                                attendeeInput = ""
+                                attendeeShareInput = "1"
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
+                        modifier = Modifier.height(48.dp)
+                    ) { Icon(Icons.Rounded.Add, contentDescription = "Add attendee") }
+                }
+                if (attendeeList.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        attendeeList.forEachIndexed { idx, att ->
+                            val chipLabel = if (abs(att.shareWeight - 1.0) > 0.001) {
+                                "${att.name} (${formatShareWeight(att.shareWeight)} shares) ×"
+                            } else {
+                                "${att.name} ×"
+                            }
+                            FrostedActionChip(
+                                label = chipLabel,
+                                selected = true,
+                                onClick = { attendeeList.removeAt(idx) }
+                            )
+                        }
+                    }
+                }
+
+                // 5. Places
+                Text("Places (optional)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = placeInput,
+                        onValueChange = { placeInput = it.capitalizeFirstLetter() },
+                        placeholder = { Text("e.g. Tokyo, Kyoto", color = TextMuted) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        singleLine = true,
+                        colors = dialogFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).testTag("edit_tour_place_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (placeInput.isNotBlank()) {
+                                val nextDay = placeList.size.coerceAtMost((durationDays - 1).coerceAtLeast(0))
+                                placeList.add(
+                                    VisitingPlace(
+                                        id = 0L,
+                                        tourId = tour.id,
+                                        name = placeInput.trim().capitalizeFirstLetter(),
+                                        startDayOffset = nextDay,
+                                        endDayOffset = (nextDay + 1).coerceAtMost((durationDays - 1).coerceAtLeast(0)),
+                                        notes = "",
+                                        sortOrder = placeList.size
+                                    )
+                                )
+                                placeInput = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AuroraMint, contentColor = DeepOceanBg),
+                        modifier = Modifier.height(48.dp)
+                    ) { Icon(Icons.Rounded.Add, contentDescription = "Add place") }
+                }
+                if (placeList.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        placeList.forEachIndexed { idx, place ->
+                            FrostedActionChip(
+                                label = "${place.name} ×",
+                                selected = true,
+                                accentColor = AuroraMint,
+                                onClick = { placeList.removeAt(idx) }
+                            )
+                        }
+                    }
+                }
+
+                // 6. Starting point
                 OutlinedTextField(
                     value = startingPoint,
                     onValueChange = { startingPoint = it.capitalizeFirstLetter() },
@@ -893,6 +1082,7 @@ fun EditTourDialog(
                     modifier = Modifier.fillMaxWidth().testTag("edit_tour_starting_point_input")
                 )
 
+                // 7. End point
                 OutlinedTextField(
                     value = endingPoint,
                     onValueChange = { endingPoint = it.capitalizeFirstLetter() },
@@ -937,44 +1127,6 @@ fun EditTourDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Start: ${TripDateUtil.formatShortDate(startDate)}", color = TextPrimary)
-                        Text("$durationDays days (until ${TripDateUtil.formatShortDate(endDate)})", style = MaterialTheme.typography.labelSmall, color = IceCyan)
-                    }
-                    OutlinedButton(
-                        onClick = { showDatePicker = true },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.CalendarMonth, null, tint = IceCyan)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Date", color = TextPrimary)
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Days:", color = TextSecondary, modifier = Modifier.weight(1f))
-                    OutlinedButton(
-                        onClick = { if (durationDays > 1) durationDays-- },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
-                        modifier = Modifier.height(48.dp)
-                    ) { Text("-", color = TextPrimary) }
-                    Text("$durationDays", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    OutlinedButton(
-                        onClick = { if (durationDays < 30) durationDays++ },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
-                        modifier = Modifier.height(48.dp)
-                    ) { Text("+", color = TextPrimary) }
-                }
-
                 if (errorMsg != null) {
                     Text(errorMsg!!, color = CoralRose, style = MaterialTheme.typography.labelMedium)
                 }
@@ -987,6 +1139,34 @@ fun EditTourDialog(
                         errorMsg = "Tour name cannot be blank."
                         return@Button
                     }
+                    val pendingFirst = attendeeInput.extractFirstName()
+                    val pendingShare = sanitizeShareWeight(attendeeShareInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0)
+                    val finalAttendees = if (pendingFirst.isNotBlank()) {
+                        val existingIdx = attendeeList.indexOfFirst { it.name.equals(pendingFirst, ignoreCase = true) }
+                        if (existingIdx >= 0) {
+                            attendeeList.mapIndexed { idx, att ->
+                                if (idx == existingIdx) att.copy(name = pendingFirst, shareWeight = pendingShare) else att
+                            }
+                        } else {
+                            attendeeList + Attendee(0L, tour.id, pendingFirst, 0L, pendingShare)
+                        }
+                    } else {
+                        attendeeList.toList()
+                    }
+                    val finalPlaces = if (placeInput.isNotBlank()) {
+                        val nextDay = placeList.size.coerceAtMost((durationDays - 1).coerceAtLeast(0))
+                        placeList + VisitingPlace(
+                            id = 0L,
+                            tourId = tour.id,
+                            name = placeInput.trim().capitalizeFirstLetter(),
+                            startDayOffset = nextDay,
+                            endDayOffset = (nextDay + 1).coerceAtMost((durationDays - 1).coerceAtLeast(0)),
+                            notes = "",
+                            sortOrder = placeList.size
+                        )
+                    } else {
+                        placeList.toList()
+                    }
                     onSave(
                         tour.copy(
                             name = name.trim().capitalizeFirstLetter(),
@@ -995,10 +1175,12 @@ fun EditTourDialog(
                             endDate = endDate,
                             startingPoint = startingPoint.trim().capitalizeFirstLetter(),
                             endingPoint = endingPoint.trim().capitalizeFirstLetter()
-                        )
+                        ),
+                        finalAttendees,
+                        finalPlaces
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = OnAccent),
                 modifier = Modifier.testTag("confirm_edit_tour_button")
             ) { Text("Save Tour", fontWeight = FontWeight.Bold) }
         },
