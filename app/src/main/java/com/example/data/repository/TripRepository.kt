@@ -245,7 +245,8 @@ class TripRepository(private val dao: TripDao) {
         attendeeEntries: List<Pair<String, Double>>,
         initialPlaces: List<Triple<String, Int, Int>>,
         startingPoint: String = "",
-        endingPoint: String = ""
+        endingPoint: String = "",
+        preferredColors: Map<String, Long> = emptyMap()
     ): Long {
         val tourId = dao.insertTour(
             TourEntity(
@@ -273,11 +274,14 @@ class TripRepository(private val dao: TripDao) {
             }
             .filter { it.first.isNotBlank() }
             .forEachIndexed { idx, (personName, shareWeight) ->
+                val colorHex = preferredColors[personName.lowercase()]
+                    ?.takeIf { it != 0L }
+                    ?: palette[idx % palette.size]
                 dao.insertAttendee(
                     AttendeeEntity(
                         tourId = tourId,
                         name = personName,
-                        avatarColorHex = palette[idx % palette.size],
+                        avatarColorHex = colorHex,
                         shareWeight = shareWeight
                     )
                 )

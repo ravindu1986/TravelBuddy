@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
@@ -86,8 +87,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.data.preferences.SavedAttendeeTemplate
 import com.example.domain.model.Attendee
 import com.example.domain.model.BudgetEstimateItem
+import com.example.util.DocShareTarget
 import com.example.domain.model.CategoryBudget
 import com.example.domain.model.CategoryEstimateComparison
 import com.example.domain.model.ChecklistType
@@ -156,6 +159,7 @@ fun CreateTourDialog(
     defaultAdminName: String = "",
     defaultStartLocation: String = "",
     defaultEndLocation: String = "",
+    savedAttendees: List<SavedAttendeeTemplate> = emptyList(),
     onDismiss: () -> Unit,
     onCreate: (
         name: String,
@@ -171,7 +175,10 @@ fun CreateTourDialog(
     val cleanDefaultAdmin = remember(defaultAdminName) { defaultAdminName.extractFirstName() }
     val cleanDefaultStart = remember(defaultStartLocation) { defaultStartLocation.trim().capitalizeFirstLetter() }
     val cleanDefaultEnd = remember(defaultEndLocation) { defaultEndLocation.trim().capitalizeFirstLetter() }
-    val hasDefaults = cleanDefaultAdmin.isNotBlank() || cleanDefaultStart.isNotBlank() || cleanDefaultEnd.isNotBlank()
+    val hasDefaults = cleanDefaultAdmin.isNotBlank() ||
+        cleanDefaultStart.isNotBlank() ||
+        cleanDefaultEnd.isNotBlank() ||
+        savedAttendees.isNotEmpty()
 
     var tourName by remember { mutableStateOf("") }
     var startingPoint by remember { mutableStateOf(cleanDefaultStart) }
@@ -183,7 +190,20 @@ fun CreateTourDialog(
     var attendeeShareInput by remember { mutableStateOf("1") }
     val attendeeList = remember {
         mutableStateListOf<Pair<String, Double>>().apply {
-            if (cleanDefaultAdmin.isNotBlank()) add(cleanDefaultAdmin to 1.0)
+            val seen = mutableSetOf<String>()
+            if (cleanDefaultAdmin.isNotBlank()) {
+                val savedAdminShare = savedAttendees
+                    .firstOrNull { it.name.equals(cleanDefaultAdmin, ignoreCase = true) }
+                    ?.shareWeight ?: 1.0
+                add(cleanDefaultAdmin to sanitizeShareWeight(savedAdminShare))
+                seen.add(cleanDefaultAdmin.lowercase())
+            }
+            savedAttendees.forEach { tpl ->
+                val first = tpl.name.extractFirstName()
+                if (first.isNotBlank() && seen.add(first.lowercase())) {
+                    add(first to sanitizeShareWeight(tpl.shareWeight))
+                }
+            }
         }
     }
     var placeInput by remember { mutableStateOf("") }
@@ -231,7 +251,7 @@ fun CreateTourDialog(
             ) {
                 if (hasDefaults) {
                     Text(
-                        text = "Pre-filled from Settings — you can edit anytime.",
+                        text = "Pre-filled from Settings & saved attendees — you can edit anytime.",
                         style = MaterialTheme.typography.labelSmall,
                         color = AuroraMint
                     )
@@ -352,6 +372,25 @@ fun CreateTourDialog(
                                 label = chipLabel,
                                 selected = true,
                                 onClick = { attendeeList.removeAt(idx) }
+                            )
+                        }
+                    }
+                }
+                val unselectedSaved = savedAttendees.filter { tpl ->
+                    attendeeList.none { it.first.equals(tpl.name, ignoreCase = true) }
+                }
+                if (unselectedSaved.isNotEmpty()) {
+                    Text("Saved — tap to add:", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        unselectedSaved.forEach { tpl ->
+                            val label = if (abs(tpl.shareWeight - 1.0) > 0.001) {
+                                "+ ${tpl.name} (${formatShareWeight(tpl.shareWeight)}x)"
+                            } else "+ ${tpl.name}"
+                            FrostedActionChip(
+                                label = label,
+                                selected = false,
+                                accentColor = AuroraMint,
+                                onClick = { attendeeList.add(tpl.name to sanitizeShareWeight(tpl.shareWeight)) }
                             )
                         }
                     }
@@ -824,6 +863,7 @@ fun EditTourDialog(
     tour: TourSummary,
     existingAttendees: List<Attendee> = emptyList(),
     existingPlaces: List<VisitingPlace> = emptyList(),
+    savedAttendees: List<SavedAttendeeTemplate> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (
         updatedTour: TourSummary,
@@ -1015,6 +1055,35 @@ fun EditTourDialog(
                                 label = chipLabel,
                                 selected = true,
                                 onClick = { attendeeList.removeAt(idx) }
+                            )
+                        }
+                    }
+                }
+                val unselectedSavedEdit = savedAttendees.filter { tpl ->
+                    attendeeList.none { it.name.equals(tpl.name, ignoreCase = true) }
+                }
+                if (unselectedSavedEdit.isNotEmpty()) {
+                    Text("Saved — tap to add:", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        unselectedSavedEdit.forEach { tpl ->
+                            val label = if (abs(tpl.shareWeight - 1.0) > 0.001) {
+                                "+ ${tpl.name} (${formatShareWeight(tpl.shareWeight)}x)"
+                            } else "+ ${tpl.name}"
+                            FrostedActionChip(
+                                label = label,
+                                selected = false,
+                                accentColor = AuroraMint,
+                                onClick = {
+                                    attendeeList.add(
+                                        Attendee(
+                                            id = 0L,
+                                            tourId = tour.id,
+                                            name = tpl.name,
+                                            avatarColorHex = tpl.avatarColorHex,
+                                            shareWeight = sanitizeShareWeight(tpl.shareWeight)
+                                        )
+                                    )
+                                }
                             )
                         }
                     }
@@ -1561,6 +1630,7 @@ fun ItineraryItemEditorDialog(
 @Composable
 fun AttendeeEditorDialog(
     editingAttendee: Attendee?,
+    savedAttendees: List<SavedAttendeeTemplate> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (attendeeId: Long, name: String, colorHex: Long, shareWeight: Double) -> Unit
 ) {
@@ -1585,6 +1655,30 @@ fun AttendeeEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (editingAttendee == null && savedAttendees.isNotEmpty()) {
+                    Text("Quick-fill saved attendee:", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        savedAttendees.forEach { tpl ->
+                            val chipLabel = if (abs(tpl.shareWeight - 1.0) > 0.001) {
+                                "${tpl.name} (${formatShareWeight(tpl.shareWeight)}x)"
+                            } else tpl.name
+                            FrostedActionChip(
+                                label = chipLabel,
+                                selected = name.equals(tpl.name, ignoreCase = true),
+                                accentColor = AuroraMint,
+                                onClick = {
+                                    name = tpl.name
+                                    shareText = formatShareWeight(tpl.shareWeight)
+                                    if (tpl.avatarColorHex != 0L) selectedColor = tpl.avatarColorHex
+                                    errorMsg = null
+                                }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.toFirstNameInput(); errorMsg = null },
@@ -2449,8 +2543,9 @@ fun ExportReportSheet(
             )
 
             val options = listOf(
-                Triple(ExportFormat.EXCEL, Icons.Rounded.TableChart, AuroraMint),
                 Triple(ExportFormat.PDF, Icons.Rounded.Description, IceCyan),
+                Triple(ExportFormat.WORD, Icons.Rounded.Article, Color(0xFF60A5FA)),
+                Triple(ExportFormat.EXCEL, Icons.Rounded.TableChart, AuroraMint),
                 Triple(ExportFormat.PNG, Icons.Rounded.Image, SunsetAmber)
             )
 
@@ -2468,9 +2563,10 @@ fun ExportReportSheet(
                             Text(format.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Text(
                                 text = when (format) {
-                                    ExportFormat.EXCEL -> "Multi-sheet workbook (Summary, Expenses, Places & Checklists)"
                                     ExportFormat.PDF -> "Printable A4 report with balances, settlements & ledger"
-                                    ExportFormat.PNG -> "Frosted glass infographic card ready to share in chat"
+                                    ExportFormat.WORD -> "Editable Word document with tables, notes & checklists"
+                                    ExportFormat.EXCEL -> "Multi-sheet workbook (Summary, Expenses, Places & Checklists)"
+                                    ExportFormat.PNG -> "Full multi-page frosted glass visual report cards"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
@@ -2493,9 +2589,11 @@ fun ExportReportSheet(
                     }
                 }
                 is ExportUiState.Ready -> {
+                    val pageSuffix = if (exportState.pageCount > 1) " (${exportState.pageCount} pages)" else ""
+                    val saveLabel = if (exportState.pageCount > 1) "Save All (${exportState.pageCount})" else "Save"
                     FrostedGlassCard(tintColor = AuroraMint, contentPadding = 14.dp) {
                         Text(
-                            text = "${exportState.format.label} ready!",
+                            text = "${exportState.format.label} ready$pageSuffix!",
                             style = MaterialTheme.typography.titleMedium,
                             color = AuroraMint
                         )
@@ -2517,14 +2615,15 @@ fun ExportReportSheet(
                             ) {
                                 Icon(Icons.Rounded.SaveAlt, null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Save", color = TextPrimary)
+                                Text(saveLabel, color = TextPrimary)
                             }
                         }
                     }
                 }
                 is ExportUiState.SavedToDevice -> {
+                    val suffix = if (exportState.count > 1) " (${exportState.count} pages to Downloads/TravelBuddy)" else ""
                     Text(
-                        text = "${exportState.format.label} saved to device successfully.",
+                        text = "${exportState.format.label} saved to device$suffix.",
                         style = MaterialTheme.typography.labelLarge,
                         color = AuroraMint
                     )
@@ -2824,6 +2923,7 @@ fun BudgetReportSheet(
 
             val options = listOf(
                 Triple(ExportFormat.PDF, Icons.Rounded.Description, IceCyan),
+                Triple(ExportFormat.WORD, Icons.Rounded.Article, Color(0xFF60A5FA)),
                 Triple(ExportFormat.EXCEL, Icons.Rounded.TableChart, AuroraMint),
                 Triple(ExportFormat.PNG, Icons.Rounded.Image, SunsetAmber)
             )
@@ -2846,8 +2946,9 @@ fun BudgetReportSheet(
                             Text(
                                 text = when (format) {
                                     ExportFormat.PDF -> "Printable A4 budget report with variances & line items"
+                                    ExportFormat.WORD -> "Editable Word document with category & item tables"
                                     ExportFormat.EXCEL -> "2-sheet workbook (Budget Summary & Line Items)"
-                                    ExportFormat.PNG -> "Frosted glass budget snapshot card for chat"
+                                    ExportFormat.PNG -> "Full multi-page frosted glass budget visual cards"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
@@ -2890,9 +2991,11 @@ fun BudgetReportSheet(
                     }
                 }
                 is ExportUiState.Ready -> {
+                    val pageSuffix = if (exportState.pageCount > 1) " (${exportState.pageCount} pages)" else ""
+                    val dlLabel = if (exportState.pageCount > 1) "Save All (${exportState.pageCount})" else "Download"
                     FrostedGlassCard(tintColor = AuroraMint, contentPadding = 14.dp) {
                         Text(
-                            text = "${exportState.format.label} ready!",
+                            text = "${exportState.format.label} ready$pageSuffix!",
                             style = MaterialTheme.typography.titleMedium,
                             color = AuroraMint
                         )
@@ -2920,14 +3023,172 @@ fun BudgetReportSheet(
                             ) {
                                 Icon(Icons.Rounded.Download, null, tint = AuroraMint, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Download", color = TextPrimary)
+                                Text(dlLabel, color = TextPrimary)
                             }
                         }
                     }
                 }
                 is ExportUiState.SavedToDevice -> {
+                    val suffix = if (exportState.count > 1) " (${exportState.count} pages to Downloads/TravelBuddy)" else ""
                     Text(
-                        text = "${exportState.format.label} downloaded to your device.",
+                        text = "${exportState.format.label} saved to your device$suffix.",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AuroraMint
+                    )
+                }
+                is ExportUiState.Error -> {
+                    Text(
+                        text = exportState.message,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CoralRose
+                    )
+                }
+                ExportUiState.Idle -> Unit
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShareDocumentSheet(
+    target: DocShareTarget,
+    exportState: ExportUiState,
+    onGenerate: (ExportFormat) -> Unit,
+    onShareFile: (ExportUiState.Ready) -> Unit,
+    onSaveFile: (ExportUiState.Ready) -> Unit,
+    onShareTextSummary: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = TwilightNavy,
+        contentColor = TextPrimary
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Share ${target.displayTitle}",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary
+            )
+            Text(
+                text = "Choose PDF, Word, Excel, multi-page Visual Card PNG, or quick text summary.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+
+            val options = listOf(
+                Triple(ExportFormat.PDF, Icons.Rounded.Description, IceCyan),
+                Triple(ExportFormat.WORD, Icons.Rounded.Article, Color(0xFF60A5FA)),
+                Triple(ExportFormat.EXCEL, Icons.Rounded.TableChart, AuroraMint),
+                Triple(ExportFormat.PNG, Icons.Rounded.Image, SunsetAmber)
+            )
+
+            options.forEach { (format, icon, color) ->
+                FrostedGlassCard(
+                    onClick = { onGenerate(format) },
+                    tintColor = color,
+                    contentPadding = 13.dp,
+                    modifier = Modifier.testTag("doc_export_format_${format.extension}")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(format.label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(
+                                text = when (format) {
+                                    ExportFormat.PDF -> "Formatted printable PDF document"
+                                    ExportFormat.WORD -> "Editable Microsoft Word (.docx) document"
+                                    ExportFormat.EXCEL -> "Structured Microsoft Excel (.xlsx) workbook"
+                                    ExportFormat.PNG -> "Full multi-page frosted glass PNG cards"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Icon(Icons.Rounded.Share, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onShareTextSummary,
+                border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderLight),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("doc_share_text_button")
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, tint = IceCyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Quick Share Text Summary", color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            }
+
+            when (exportState) {
+                is ExportUiState.Generating -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(color = IceCyan, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Generating ${exportState.format.label}...", color = TextPrimary)
+                    }
+                }
+                is ExportUiState.Ready -> {
+                    val pageSuffix = if (exportState.pageCount > 1) " (${exportState.pageCount} pages)" else ""
+                    val saveLabel = if (exportState.pageCount > 1) "Save All (${exportState.pageCount})" else "Save"
+                    FrostedGlassCard(tintColor = AuroraMint, contentPadding = 14.dp) {
+                        Text(
+                            text = "${exportState.format.label} ready$pageSuffix!",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AuroraMint
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { onShareFile(exportState) },
+                                colors = ButtonDefaults.buttonColors(containerColor = IceCyan, contentColor = DeepOceanBg),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("doc_ready_share_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { onSaveFile(exportState) },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, AuroraMint.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("doc_ready_save_button")
+                            ) {
+                                Icon(Icons.Rounded.SaveAlt, null, tint = AuroraMint, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(saveLabel, color = TextPrimary)
+                            }
+                        }
+                    }
+                }
+                is ExportUiState.SavedToDevice -> {
+                    val suffix = if (exportState.count > 1) " (${exportState.count} pages to Downloads/TravelBuddy)" else ""
+                    Text(
+                        text = "${exportState.format.label} saved to device$suffix.",
                         style = MaterialTheme.typography.labelLarge,
                         color = AuroraMint
                     )

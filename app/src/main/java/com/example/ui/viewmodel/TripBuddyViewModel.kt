@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.TripDatabase
 import com.example.data.preferences.AppPreferences
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.SavedAttendeeTemplate
 import com.example.data.repository.TourPlanningRepository
 import com.example.data.repository.TripRepository
 import com.example.data.repository.WeatherRepository
@@ -33,8 +34,11 @@ import com.example.domain.model.totalShareUnits
 import kotlin.math.roundToInt
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
+import com.example.util.DocShareTarget
 import com.example.util.ExportFormat
+import com.example.util.ListNoteReportExporter
 import com.example.util.ListNoteShareUtil
+import com.example.util.OfficeDocBuilder
 import com.example.util.ProjectBackupUtil
 import com.example.util.ReceiptStorageUtil
 import com.example.util.ReminderScheduleResult
@@ -57,8 +61,11 @@ import java.io.File
 sealed interface ExportUiState {
     data object Idle : ExportUiState
     data class Generating(val format: ExportFormat) : ExportUiState
-    data class Ready(val file: File, val format: ExportFormat) : ExportUiState
-    data class SavedToDevice(val format: ExportFormat) : ExportUiState
+    data class Ready(val files: List<File>, val format: ExportFormat) : ExportUiState {
+        val file: File get() = files.first()
+        val pageCount: Int get() = files.size
+    }
+    data class SavedToDevice(val format: ExportFormat, val count: Int = 1) : ExportUiState
     data class Error(val message: String) : ExportUiState
 }
 
@@ -89,6 +96,24 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun saveAdminProfile(adminName: String, startLocation: String, endLocation: String) {
         _appSettings.value = appPreferences.saveAdminProfile(adminName, startLocation, endLocation)
+    }
+
+    fun saveSavedAttendeeTemplate(name: String, shareWeight: Double = 1.0, colorHex: Long = 0L) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        _appSettings.value = appPreferences.upsertSavedAttendees(
+            listOf(
+                SavedAttendeeTemplate(
+                    name = clean,
+                    avatarColorHex = colorHex,
+                    shareWeight = shareWeight
+                )
+            )
+        )
+    }
+
+    fun removeSavedAttendee(name: String) {
+        _appSettings.value = appPreferences.removeSavedAttendee(name)
     }
 
     val allTours: StateFlow<List<TourSummary>> = repository.allTours
@@ -382,6 +407,8 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         startingPoint: String = "",
         endingPoint: String = ""
     ) {
+        val savedMap = _appSettings.value.savedAttendees.associateBy { it.name.lowercase() }
+        val preferredColors = savedMap.mapValues { it.value.avatarColorHex }
         viewModelScope.launch {
             val id = repository.createTour(
                 name = name,
@@ -391,8 +418,17 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                 attendeeEntries = attendeeEntries,
                 initialPlaces = initialPlaces,
                 startingPoint = startingPoint,
-                endingPoint = endingPoint
+                endingPoint = endingPoint,
+                preferredColors = preferredColors
             )
+            // Persist attendee details for future tours
+            val templates = attendeeEntries.map { (rawName, weight) ->
+                val savedColor = preferredColors[rawName.trim().split(Regex("\\s+")).firstOrNull()?.lowercase().orEmpty()] ?: 0L
+                SavedAttendeeTemplate(name = rawName, avatarColorHex = savedColor, shareWeight = weight)
+            }
+            if (templates.isNotEmpty()) {
+                _appSettings.value = appPreferences.upsertSavedAttendees(templates)
+            }
             _selectedTourId.value = id
         }
     }
@@ -438,6 +474,9 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         val tourId = activeTour.value?.id ?: return
         viewModelScope.launch {
             repository.saveAttendee(attendeeId, tourId, name, colorHex, shareWeight)
+            _appSettings.value = appPreferences.upsertSavedAttendees(
+                listOf(SavedAttendeeTemplate(name = name, avatarColorHex = colorHex, shareWeight = shareWeight))
+            )
         }
     }
 
@@ -500,6 +539,17 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                         shareWeight = att.shareWeight
                     )
                 }
+            }
+            if (updatedAttendees.isNotEmpty()) {
+                _appSettings.value = appPreferences.upsertSavedAttendees(
+                    updatedAttendees.map { att ->
+                        SavedAttendeeTemplate(
+                            name = att.name,
+                            avatarColorHex = att.avatarColorHex,
+                            shareWeight = att.shareWeight
+                        )
+                    }
+                )
             }
 
             val keptPlaceIds = updatedPlaces.filter { it.id > 0L }.map { it.id }.toSet()
@@ -853,8 +903,8 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                     notes = notes.value,
                     summary = financialSummary.value
                 )
-                val file = ReportExporter.generateReportFile(getApplication(), format, payload)
-                _exportState.value = ExportUiState.Ready(file, format)
+                val files = ReportExporter.generateReportFiles(getApplication(), format, payload)
+                _exportState.value = ExportUiState.Ready(files, format)
             } catch (e: Exception) {
                 _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Export failed")
             }
@@ -869,9 +919,24 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                         input.copyTo(out)
                     }
                 }
-                _exportState.value = ExportUiState.SavedToDevice(format)
+                _exportState.value = ExportUiState.SavedToDevice(format, 1)
             } catch (e: Exception) {
                 _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save file")
+            }
+        }
+    }
+
+    fun saveReportFilesToDownloads(context: Context, files: List<File>, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                val saved = OfficeDocBuilder.saveFilesToDownloads(context, files, format.mimeType)
+                if (saved > 0) {
+                    _exportState.value = ExportUiState.SavedToDevice(format, saved)
+                } else {
+                    _exportState.value = ExportUiState.Error("Unable to save files to Downloads.")
+                }
+            } catch (e: Exception) {
+                _exportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save files")
             }
         }
     }
@@ -903,8 +968,8 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                     budgetItems = budgetEstimateItems.value,
                     summary = financialSummary.value
                 )
-                val file = BudgetReportExporter.generateBudgetReportFile(getApplication(), format, payload)
-                _budgetExportState.value = ExportUiState.Ready(file, format)
+                val files = BudgetReportExporter.generateBudgetReportFiles(getApplication(), format, payload)
+                _budgetExportState.value = ExportUiState.Ready(files, format)
             } catch (e: Exception) {
                 _budgetExportState.value = ExportUiState.Error(e.localizedMessage ?: "Budget export failed")
             }
@@ -919,9 +984,24 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
                         input.copyTo(out)
                     }
                 }
-                _budgetExportState.value = ExportUiState.SavedToDevice(format)
+                _budgetExportState.value = ExportUiState.SavedToDevice(format, 1)
             } catch (e: Exception) {
                 _budgetExportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save budget report")
+            }
+        }
+    }
+
+    fun saveBudgetFilesToDownloads(context: Context, files: List<File>, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                val saved = OfficeDocBuilder.saveFilesToDownloads(context, files, format.mimeType)
+                if (saved > 0) {
+                    _budgetExportState.value = ExportUiState.SavedToDevice(format, saved)
+                } else {
+                    _budgetExportState.value = ExportUiState.Error("Unable to save files to Downloads.")
+                }
+            } catch (e: Exception) {
+                _budgetExportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save files")
             }
         }
     }
@@ -930,7 +1010,57 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
         _budgetExportState.value = ExportUiState.Idle
     }
 
-    // Checklist & Notes share text helpers
+    // Shared document exporter (To-Do, Shopping, Notes, Expenses & Ledgers)
+    private val _docExportState = MutableStateFlow<ExportUiState>(ExportUiState.Idle)
+    val docExportState: StateFlow<ExportUiState> = _docExportState.asStateFlow()
+
+    fun generateDocumentExport(target: DocShareTarget, format: ExportFormat) {
+        _docExportState.value = ExportUiState.Generating(format)
+        viewModelScope.launch {
+            try {
+                val files = ListNoteReportExporter.generateFiles(getApplication(), format, target)
+                _docExportState.value = ExportUiState.Ready(files, format)
+            } catch (e: Exception) {
+                _docExportState.value = ExportUiState.Error(e.localizedMessage ?: "Export failed")
+            }
+        }
+    }
+
+    fun saveDocumentToUri(context: Context, sourceFile: File, targetUri: Uri, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                }
+                _docExportState.value = ExportUiState.SavedToDevice(format, 1)
+            } catch (e: Exception) {
+                _docExportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save file")
+            }
+        }
+    }
+
+    fun saveDocumentFilesToDownloads(context: Context, files: List<File>, format: ExportFormat) {
+        viewModelScope.launch {
+            try {
+                val saved = OfficeDocBuilder.saveFilesToDownloads(context, files, format.mimeType)
+                if (saved > 0) {
+                    _docExportState.value = ExportUiState.SavedToDevice(format, saved)
+                } else {
+                    _docExportState.value = ExportUiState.Error("Unable to save files to Downloads.")
+                }
+            } catch (e: Exception) {
+                _docExportState.value = ExportUiState.Error(e.localizedMessage ?: "Failed to save files")
+            }
+        }
+    }
+
+    fun resetDocExportState() {
+        _docExportState.value = ExportUiState.Idle
+    }
+
+    // Checklist, Notes & Expenses/Ledgers share text helpers
     fun buildChecklistShareText(type: ChecklistType): String? {
         val tour = activeTour.value ?: return null
         return ListNoteShareUtil.buildChecklistShareText(tour.name, type, checklists.value)
@@ -944,6 +1074,16 @@ class TripBuddyViewModel(application: Application) : AndroidViewModel(applicatio
     fun buildAllNotesShareText(): String? {
         val tour = activeTour.value ?: return null
         return ListNoteShareUtil.buildAllNotesShareText(tour.name, notes.value)
+    }
+
+    fun buildExpensesLedgerShareText(): String? {
+        val tour = activeTour.value ?: return null
+        return ListNoteShareUtil.buildExpensesAndLedgerShareText(
+            tour = tour,
+            expenses = expenses.value,
+            contributions = contributions.value,
+            summary = financialSummary.value
+        )
     }
 
     // Project backup / share / restore across devices

@@ -22,10 +22,14 @@ import com.example.domain.model.VisitingPlace
 import com.example.domain.model.formatShareWeight
 import com.example.domain.model.sanitizeShareWeight
 import com.example.domain.model.totalShareUnits
+import com.example.data.preferences.SavedAttendeeTemplate
+import com.example.data.preferences.mergeSavedAttendees
 import com.example.util.BudgetReportExporter
 import com.example.util.BudgetReportPayload
 import com.example.util.CalendarShareUtil
+import com.example.util.ExportFormat
 import com.example.util.ListNoteShareUtil
+import com.example.util.OfficeDocBuilder
 import com.example.util.ProjectBackupUtil
 import com.example.util.TripDateUtil
 import com.example.util.WebLinkUtil
@@ -839,6 +843,85 @@ class ExampleUnitTest {
         assertEquals(2000.0, fatherLedger.netBalance, 0.01)
         assertEquals(-2000.0, friendLedger.netBalance, 0.01)
         assertEquals(0.0, fatherLedger.netBalance + friendLedger.netBalance, 0.01)
+    }
+
+    @Test
+    fun mergeSavedAttendees_deduplicatesByFirstNameAndUpdatesShareWeightAndColor() {
+        val existing = listOf(
+            SavedAttendeeTemplate(name = "Ruvi", avatarColorHex = 0xFF38BDF8L, shareWeight = 1.0),
+            SavedAttendeeTemplate(name = "Kasun", avatarColorHex = 0xFF34D399L, shareWeight = 2.0)
+        )
+        val incoming = listOf(
+            SavedAttendeeTemplate(name = "ruvi perera", avatarColorHex = 0L, shareWeight = 4.0),
+            SavedAttendeeTemplate(name = "Nethmi Silva", avatarColorHex = 0xFFFBBF24L, shareWeight = 0.0)
+        )
+        val merged = mergeSavedAttendees(existing, incoming)
+        assertEquals(3, merged.size)
+
+        val ruvi = merged.first { it.name == "Ruvi" }
+        assertEquals(4.0, ruvi.shareWeight, 0.001)
+        assertEquals(0xFF38BDF8L, ruvi.avatarColorHex)
+
+        val kasun = merged.first { it.name == "Kasun" }
+        assertEquals(2.0, kasun.shareWeight, 0.001)
+
+        val nethmi = merged.first { it.name == "Nethmi" }
+        assertEquals(1.0, nethmi.shareWeight, 0.001)
+        assertEquals(0xFFFBBF24L, nethmi.avatarColorHex)
+    }
+
+    @Test
+    fun expensesLedgerShareText_andOfficeDocBuilderHelpers_workProperly() {
+        val tour = TourSummary(
+            id = 1L,
+            name = "Kandy Trip",
+            currencySymbol = "LKR",
+            startDate = "2026-12-20",
+            endDate = "2026-12-21",
+            createdAt = 0L
+        )
+        val ruvi = Attendee(1L, 1L, "Ruvi", 0xFF38BDF8L, shareWeight = 2.0)
+        val kasun = Attendee(2L, 1L, "Kasun", 0xFF34D399L, shareWeight = 1.0)
+        val expense = ExpenseDetail(
+            id = 1L,
+            tourId = 1L,
+            title = "Hotel",
+            category = ExpenseCategory.ACCOMMODATION,
+            subCategory = "Hotel / Resort",
+            totalAmount = 9000.0,
+            dayOffset = 0,
+            placeId = null,
+            placeName = "Kandy",
+            splitMode = SplitMode.WEIGHTED,
+            paidFromPool = false,
+            notes = "",
+            createdAt = 0L,
+            payers = listOf(ExpensePayer(1L, "Ruvi", 9000.0)),
+            shares = listOf(
+                ExpenseParticipantShare(1L, "Ruvi", 6000.0, 2.0),
+                ExpenseParticipantShare(2L, "Kasun", 3000.0, 1.0)
+            )
+        )
+        val summary = TourFinanceCalculator.calculate(
+            attendees = listOf(ruvi, kasun),
+            expenses = listOf(expense),
+            contributions = emptyList()
+        )
+        val text = ListNoteShareUtil.buildExpensesAndLedgerShareText(
+            tour = tour,
+            expenses = listOf(expense),
+            contributions = emptyList(),
+            summary = summary
+        )
+        assertTrue(text.contains("Kandy Trip — Expenses & Ledgers"))
+        assertTrue(text.contains("Total Spend: LKR 9,000.00"))
+        assertTrue(text.contains("Ruvi (2 shares)"))
+        assertTrue(text.contains("Kasun → Ruvi: LKR 3,000.00"))
+        assertTrue(text.contains("Hotel — LKR 9,000.00"))
+        assertTrue(text.contains("Shared from Travel Buddy"))
+
+        assertEquals("docx", ExportFormat.WORD.extension)
+        assertEquals("A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;", OfficeDocBuilder.escapeXml("A & B <C> \"D\" 'E'"))
     }
 }
 

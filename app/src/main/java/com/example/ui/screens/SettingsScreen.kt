@@ -26,9 +26,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.TripOrigin
@@ -51,11 +54,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.SavedAttendeeTemplate
+import com.example.domain.model.formatShareWeight
+import com.example.domain.model.sanitizeShareWeight
+import kotlin.math.abs
 import com.example.ui.components.FrostedActionChip
 import com.example.ui.components.FrostedGlassCard
 import com.example.ui.theme.AuroraMint
@@ -80,6 +89,8 @@ fun SettingsScreen(
     settings: AppSettings,
     onToggleDarkMode: (Boolean) -> Unit,
     onSaveProfile: (adminName: String, startLocation: String, endLocation: String) -> Unit,
+    onSaveSavedAttendee: (name: String, shareWeight: Double) -> Unit = { _, _ -> },
+    onRemoveSavedAttendee: (name: String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -380,6 +391,154 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_clear_defaults_button")
                     ) {
                         Text("Clear Defaults", color = TextSecondary)
+                    }
+                }
+            }
+        }
+
+        // Section 3: Saved Attendees for Future Tours
+        var newSavedName by remember { mutableStateOf("") }
+        var newSavedShares by remember { mutableStateOf("1") }
+
+        FrostedGlassCard(tintColor = IceCyan, contentPadding = 18.dp) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(IceCyan.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = IceCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Saved Attendees",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "Auto-filled when creating new tours. Saved automatically as you add travelers.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = newSavedName,
+                    onValueChange = { newSavedName = it.toFirstNameInput() },
+                    label = { Text("First name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_saved_attendee_name_input")
+                )
+                OutlinedTextField(
+                    value = newSavedShares,
+                    onValueChange = { input ->
+                        newSavedShares = input.filter { it.isDigit() || it == '.' }
+                    },
+                    label = { Text("Shares") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .width(88.dp)
+                        .testTag("settings_saved_attendee_share_input")
+                )
+                IconButton(
+                    onClick = {
+                        val clean = newSavedName.extractFirstName()
+                        if (clean.isNotBlank()) {
+                            val weight = sanitizeShareWeight(newSavedShares.toDoubleOrNull() ?: 1.0)
+                            onSaveSavedAttendee(clean, weight)
+                            newSavedName = ""
+                            newSavedShares = "1"
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(IceCyan)
+                        .testTag("settings_add_saved_attendee_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Save attendee",
+                        tint = OnAccent
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (settings.savedAttendees.isEmpty()) {
+                Text(
+                    text = "No saved attendees yet. Add frequent travel companions here or they will be saved automatically from your tours.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    settings.savedAttendees.forEach { tpl ->
+                        val shareText = if (abs(tpl.shareWeight - 1.0) > 0.001) {
+                            " • ${formatShareWeight(tpl.shareWeight)}x"
+                        } else ""
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(GlassSubtleFill)
+                                .border(1.dp, GlassBorderLight, RoundedCornerShape(50))
+                                .padding(start = 12.dp, end = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(tpl.avatarColorHex))
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "${tpl.name}$shareText",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                            IconButton(
+                                onClick = { onRemoveSavedAttendee(tpl.name) },
+                                modifier = Modifier.testTag("remove_saved_attendee_${tpl.name.lowercase()}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove ${tpl.name}",
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

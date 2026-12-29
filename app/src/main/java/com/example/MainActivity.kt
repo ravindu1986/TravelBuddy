@@ -112,6 +112,7 @@ import com.example.ui.screens.ReceiptViewerDialog
 import com.example.ui.screens.RouteEndpointsDialog
 import com.example.ui.screens.ScheduleReminderAndCalendarDialog
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.ShareDocumentSheet
 import com.example.ui.screens.TourPlannerScreen
 import com.example.ui.screens.TourSwitcherSheet
 import com.example.ui.theme.IceCyan
@@ -125,6 +126,11 @@ import com.example.ui.viewmodel.TripBuddyViewModel
 import com.example.util.BudgetReportAction
 import com.example.util.BudgetReportExporter
 import com.example.util.CalendarShareUtil
+import com.example.util.ChecklistReportPayload
+import com.example.util.DocShareTarget
+import com.example.util.ExpensesLedgerReportPayload
+import com.example.util.NotesReportPayload
+import com.example.util.OfficeDocBuilder
 import com.example.util.ProjectBackupUtil
 import com.example.util.ReceiptStorageUtil
 import com.example.util.ReminderScheduleResult
@@ -187,6 +193,7 @@ fun TripBuddyApp(
     val routePlan by viewModel.routePlan.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val budgetExportState by viewModel.budgetExportState.collectAsStateWithLifecycle()
+    val docExportState by viewModel.docExportState.collectAsStateWithLifecycle()
     val backupState by viewModel.backupState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(TripTabRoutes.DASHBOARD) }
@@ -218,6 +225,7 @@ fun TripBuddyApp(
     var showExportSheet by remember { mutableStateOf(false) }
     var showBudgetReportSheet by remember { mutableStateOf(false) }
     var budgetReportAction by remember { mutableStateOf(BudgetReportAction.SHARE) }
+    var activeDocShareTarget by remember { mutableStateOf<DocShareTarget?>(null) }
     var reminderTargetStop by remember { mutableStateOf<ItineraryItem?>(null) }
     var backupTargetTour by remember { mutableStateOf<TourSummary?>(null) }
 
@@ -279,6 +287,17 @@ fun TripBuddyApp(
             viewModel.saveBudgetReportToUri(context, ready.file, uri, ready.format)
         }
         pendingBudgetSaveReady = null
+    }
+
+    var pendingDocSaveReady by remember { mutableStateOf<ExportUiState.Ready?>(null) }
+    val createSharedDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val ready = pendingDocSaveReady
+        if (uri != null && ready != null) {
+            viewModel.saveDocumentToUri(context, ready.file, uri, ready.format)
+        }
+        pendingDocSaveReady = null
     }
 
     var pendingBackupSaveTourId by remember { mutableStateOf<Long?>(null) }
@@ -422,6 +441,12 @@ fun TripBuddyApp(
                                 onSaveProfile = { name, start, end ->
                                     viewModel.saveAdminProfile(name, start, end)
                                 },
+                                onSaveSavedAttendee = { name, share ->
+                                    viewModel.saveSavedAttendeeTemplate(name, share)
+                                },
+                                onRemoveSavedAttendee = { name ->
+                                    viewModel.removeSavedAttendee(name)
+                                },
                                 onBack = { showSettings = false }
                             )
                         } else AnimatedContent(
@@ -452,6 +477,19 @@ fun TripBuddyApp(
                                         openBackupDocLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                     },
                                     onOpenSettings = { showSettings = true },
+                                    onShareExpensesAndLedger = {
+                                        activeTour?.let { tour ->
+                                            viewModel.resetDocExportState()
+                                            activeDocShareTarget = DocShareTarget.ExpensesLedger(
+                                                ExpensesLedgerReportPayload(
+                                                    tour = tour,
+                                                    expenses = expenses,
+                                                    contributions = contributions,
+                                                    summary = summary
+                                                )
+                                            )
+                                        }
+                                    },
                                     onAddExpense = {
                                         editingExpense = null
                                         showExpenseEditor = true
@@ -505,6 +543,19 @@ fun TripBuddyApp(
                                     onOpenExport = {
                                         viewModel.resetExportState()
                                         showExportSheet = true
+                                    },
+                                    onShareExpensesAndLedger = {
+                                        activeTour?.let { tour ->
+                                            viewModel.resetDocExportState()
+                                            activeDocShareTarget = DocShareTarget.ExpensesLedger(
+                                                ExpensesLedgerReportPayload(
+                                                    tour = tour,
+                                                    expenses = expenses,
+                                                    contributions = contributions,
+                                                    summary = summary
+                                                )
+                                            )
+                                        }
                                     }
                                 )
 
@@ -674,11 +725,15 @@ fun TripBuddyApp(
                                     onToggleItem = { id, done -> viewModel.toggleChecklistItem(id, done) },
                                     onDeleteItem = { viewModel.deleteChecklistItem(it) },
                                     onShareList = { type ->
-                                        val tourName = activeTour?.name
-                                        val text = viewModel.buildChecklistShareText(type)
-                                        if (tourName != null && !text.isNullOrBlank()) {
-                                            val label = if (type == ChecklistType.SHOPPING) "Shopping List" else "To-Do List"
-                                            sharePlainText(context, "$tourName — $label", text, "Share $label")
+                                        activeTour?.let { tour ->
+                                            viewModel.resetDocExportState()
+                                            activeDocShareTarget = DocShareTarget.Checklist(
+                                                ChecklistReportPayload(
+                                                    tourName = tour.name,
+                                                    type = type,
+                                                    items = checklists
+                                                )
+                                            )
                                         }
                                     }
                                 )
@@ -697,17 +752,27 @@ fun TripBuddyApp(
                                     onTogglePin = { id, pin -> viewModel.toggleNotePin(id, pin) },
                                     onDeleteNote = { viewModel.deleteNote(it) },
                                     onShareNote = { note ->
-                                        val tourName = activeTour?.name
-                                        val text = viewModel.buildNoteShareText(note)
-                                        if (tourName != null && !text.isNullOrBlank()) {
-                                            sharePlainText(context, "$tourName — ${note.title}", text, "Share Note")
+                                        activeTour?.let { tour ->
+                                            viewModel.resetDocExportState()
+                                            activeDocShareTarget = DocShareTarget.Notes(
+                                                NotesReportPayload(
+                                                    tourName = tour.name,
+                                                    titleOverride = note.title,
+                                                    notes = listOf(note)
+                                                )
+                                            )
                                         }
                                     },
                                     onShareAllNotes = {
-                                        val tourName = activeTour?.name
-                                        val text = viewModel.buildAllNotesShareText()
-                                        if (tourName != null && !text.isNullOrBlank()) {
-                                            sharePlainText(context, "$tourName — Trip Notes", text, "Share All Notes")
+                                        activeTour?.let { tour ->
+                                            viewModel.resetDocExportState()
+                                            activeDocShareTarget = DocShareTarget.Notes(
+                                                NotesReportPayload(
+                                                    tourName = tour.name,
+                                                    titleOverride = "Trip Notes",
+                                                    notes = notes
+                                                )
+                                            )
                                         }
                                     }
                                 )
@@ -725,6 +790,7 @@ fun TripBuddyApp(
             defaultAdminName = appSettings.adminName,
             defaultStartLocation = appSettings.defaultStartLocation,
             defaultEndLocation = appSettings.defaultEndLocation,
+            savedAttendees = appSettings.savedAttendees,
             onDismiss = { showCreateTour = false },
             onCreate = { name, currency, start, end, attList, placeList, startingPoint, endingPoint ->
                 viewModel.createTour(
@@ -753,6 +819,7 @@ fun TripBuddyApp(
             tour = tourToEdit,
             existingAttendees = editAttendees,
             existingPlaces = editPlaces,
+            savedAttendees = appSettings.savedAttendees,
             onDismiss = { editingTour = null },
             onSave = { updated, updatedAttendees, updatedPlaces ->
                 viewModel.updateTourWithDetails(
@@ -967,6 +1034,7 @@ fun TripBuddyApp(
     if (showAttendeeEditor) {
         AttendeeEditorDialog(
             editingAttendee = editingAttendee,
+            savedAttendees = appSettings.savedAttendees,
             onDismiss = { showAttendeeEditor = false; editingAttendee = null },
             onSave = { attendeeId, name, colorHex, shareWeight ->
                 viewModel.saveAttendee(attendeeId, name, colorHex, shareWeight)
@@ -1047,12 +1115,16 @@ fun TripBuddyApp(
             exportState = exportState,
             onGenerate = { format -> viewModel.generateReport(format) },
             onShareFile = { ready ->
-                val intent = ReportExporter.buildShareIntent(context, ready.file, ready.format, currentTour.name)
+                val intent = ReportExporter.buildShareIntent(context, ready.files, ready.format, currentTour.name)
                 context.startActivity(Intent.createChooser(intent, "Share ${ready.format.label}"))
             },
             onSaveToDevice = { ready ->
-                pendingSaveReady = ready
-                createDocLauncher.launch(ready.file.name)
+                if (ready.pageCount > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    viewModel.saveReportFilesToDownloads(context, ready.files, ready.format)
+                } else {
+                    pendingSaveReady = ready
+                    createDocLauncher.launch(ready.file.name)
+                }
             },
             onDismiss = { showExportSheet = false }
         )
@@ -1065,25 +1137,67 @@ fun TripBuddyApp(
             preferredAction = budgetReportAction,
             onGenerate = { format -> viewModel.generateBudgetReport(format) },
             onShareFile = { ready ->
-                val intent = BudgetReportExporter.buildShareIntent(context, ready.file, ready.format, currentTour.name)
+                val intent = BudgetReportExporter.buildShareIntent(context, ready.files, ready.format, currentTour.name)
                 context.startActivity(Intent.createChooser(intent, "Share Budget ${ready.format.label}"))
             },
             onDownloadFile = { ready ->
-                pendingBudgetSaveReady = ready
-                createBudgetDocLauncher.launch(ready.file.name)
+                if (ready.pageCount > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    viewModel.saveBudgetFilesToDownloads(context, ready.files, ready.format)
+                } else {
+                    pendingBudgetSaveReady = ready
+                    createBudgetDocLauncher.launch(ready.file.name)
+                }
             },
             onShareTextSummary = {
                 val summaryText = viewModel.buildBudgetShareText()
                 if (!summaryText.isNullOrBlank()) {
-                    val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "${currentTour.name} — Budget Report")
-                        putExtra(Intent.EXTRA_TEXT, summaryText)
-                    }
-                    context.startActivity(Intent.createChooser(intent, "Share Budget Summary"))
+                    sharePlainText(context, "${currentTour.name} — Budget Report", summaryText, "Share Budget Summary")
                 }
             },
             onDismiss = { showBudgetReportSheet = false }
+        )
+    }
+
+    activeDocShareTarget?.let { target ->
+        ShareDocumentSheet(
+            target = target,
+            exportState = docExportState,
+            onGenerate = { format -> viewModel.generateDocumentExport(target, format) },
+            onShareFile = { ready ->
+                val intent = OfficeDocBuilder.buildShareIntent(
+                    context = context,
+                    files = ready.files,
+                    mimeType = ready.format.mimeType,
+                    subject = target.subject
+                )
+                context.startActivity(Intent.createChooser(intent, "Share ${target.displayTitle}"))
+            },
+            onSaveFile = { ready ->
+                if (ready.pageCount > 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    viewModel.saveDocumentFilesToDownloads(context, ready.files, ready.format)
+                } else {
+                    pendingDocSaveReady = ready
+                    createSharedDocLauncher.launch(ready.file.name)
+                }
+            },
+            onShareTextSummary = {
+                val text = when (target) {
+                    is DocShareTarget.Checklist -> viewModel.buildChecklistShareText(target.payload.type)
+                    is DocShareTarget.Notes -> if (target.payload.notes.size == 1) {
+                        viewModel.buildNoteShareText(target.payload.notes.first())
+                    } else {
+                        viewModel.buildAllNotesShareText()
+                    }
+                    is DocShareTarget.ExpensesLedger -> viewModel.buildExpensesLedgerShareText()
+                }
+                if (!text.isNullOrBlank()) {
+                    sharePlainText(context, target.subject, text, "Share ${target.displayTitle}")
+                }
+            },
+            onDismiss = {
+                activeDocShareTarget = null
+                viewModel.resetDocExportState()
+            }
         )
     }
 }

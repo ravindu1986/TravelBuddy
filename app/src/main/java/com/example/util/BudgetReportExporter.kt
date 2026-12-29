@@ -68,34 +68,38 @@ object BudgetReportExporter {
         }
     }
 
-    suspend fun generateBudgetReportFile(
+    suspend fun generateBudgetReportFiles(
         context: Context,
         format: ExportFormat,
         payload: BudgetReportPayload
-    ): File = withContext(Dispatchers.IO) {
+    ): List<File> = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val baseName = "${sanitizeFileName(payload.tour.name)}_budget_report"
+        if (format == ExportFormat.PNG) {
+            return@withContext writePngPages(dir, baseName, payload)
+        }
         val outFile = File(dir, "$baseName.${format.extension}")
         when (format) {
             ExportFormat.PDF -> writePdf(outFile, payload)
-            ExportFormat.PNG -> writePng(outFile, payload)
+            ExportFormat.WORD -> writeDocx(outFile, payload)
             ExportFormat.EXCEL -> writeXlsx(outFile, payload)
+            ExportFormat.PNG -> Unit
         }
-        outFile
+        listOf(outFile)
     }
 
-    fun buildShareIntent(context: Context, file: File, format: ExportFormat, tourName: String): Intent {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
+    fun buildShareIntent(
+        context: Context,
+        files: List<File>,
+        format: ExportFormat,
+        tourName: String
+    ): Intent {
+        return OfficeDocBuilder.buildShareIntent(
+            context = context,
+            files = files,
+            mimeType = format.mimeType,
+            subject = "$tourName — Budget Report"
         )
-        return Intent(Intent.ACTION_SEND).apply {
-            type = format.mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "$tourName — Budget Report")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
     }
 
     fun buildShareText(payload: BudgetReportPayload): String {
@@ -306,120 +310,139 @@ object BudgetReportExporter {
     }
 
     // -------------------------------------------------------------------------
-    // PNG VISUAL CARD GENERATOR
+    // MULTI-PAGE PNG VISUAL CARD GENERATOR (All categories & items)
     // -------------------------------------------------------------------------
-    private fun writePng(file: File, payload: BudgetReportPayload) {
-        val width = 1080
+    private fun writePngPages(dir: File, baseName: String, payload: BudgetReportPayload): List<File> {
         val s = payload.summary
         val cur = payload.tour.currencySymbol
-        val rowCount = s.estimateComparisons.size.coerceAtLeast(1)
-        val itemCount = payload.budgetItems.size.coerceAtMost(8)
-        val height = (620 + rowCount * 68 + itemCount * 58).coerceAtLeast(980)
-
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, width.toFloat(), height.toFloat(),
-                Color.parseColor("#081C30"),
-                Color.parseColor("#0E3C4C"),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-        val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1DFFFFFF") }
-        val whiteBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = 46f
-        }
-        val whiteSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B8E2F0")
-            textSize = 26f
-        }
-        val sectionTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7DD3FC")
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = 28f
-        }
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
-            textSize = 22f
-        }
-        val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textSize = 30f
-        }
-        val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#94A3B8")
-            textSize = 21f
-        }
-
-        val pad = 56f
-        var y = 84f
-        canvas.drawText(payload.tour.name, pad, y, whiteBold)
-        y += 42f
-        canvas.drawText(
-            "Budget Report  •  ${TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate)}  •  ${payload.attendeeCount} pax",
-            pad, y, whiteSub
+        val card = OfficeDocBuilder.PagedCardCanvas(
+            dir = dir,
+            baseName = baseName,
+            eyebrow = "TRAVEL BUDDY • BUDGET REPORT",
+            title = payload.tour.name,
+            subtitle = "${TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate)}  •  ${payload.attendeeCount} attendees  •  ${varianceLabel(cur, s.totalEstimatedCost, s.totalSpend)}",
+            footerLabel = "Travel Buddy • Budget Report"
         )
-        y += 38f
-        canvas.drawText(varianceLabel(cur, s.totalEstimatedCost, s.totalSpend), pad, y, sectionTitle)
-        y += 48f
 
-        // Two KPI cards
-        val halfW = (width - pad * 2 - 24f) / 2f
-        canvas.drawRoundRect(RectF(pad, y, pad + halfW, y + 148f), 28f, 28f, cardBg)
-        canvas.drawText("PLANNED ESTIMATE", pad + 28f, y + 46f, labelPaint)
-        canvas.drawText(fmtMoney(cur, s.totalEstimatedCost), pad + 28f, y + 92f, valuePaint)
-        canvas.drawText("${fmtMoney(cur, s.perPersonEstimatedCost)} per person", pad + 28f, y + 126f, smallPaint)
+        card.drawKpiGrid(
+            listOf(
+                Triple("Planned Estimate", fmtMoney(cur, s.totalEstimatedCost), "${fmtMoney(cur, s.perPersonEstimatedCost)} / share"),
+                Triple("Actual Spend", fmtMoney(cur, s.totalSpend), "${fmtMoney(cur, s.perPersonAverage)} / share")
+            ),
+            columns = 2
+        )
 
-        val rightLeft = pad + halfW + 24f
-        canvas.drawRoundRect(RectF(rightLeft, y, rightLeft + halfW, y + 148f), 28f, 28f, cardBg)
-        canvas.drawText("ACTUAL SPEND", rightLeft + 28f, y + 46f, labelPaint)
-        canvas.drawText(fmtMoney(cur, s.totalSpend), rightLeft + 28f, y + 92f, valuePaint)
-        canvas.drawText("${fmtMoney(cur, s.perPersonAverage)} per person", rightLeft + 28f, y + 126f, smallPaint)
-        y += 196f
-
-        canvas.drawText("Category Breakdown", pad, y, sectionTitle)
-        y += 24f
+        card.drawSectionTitle("Category Comparison (${s.estimateComparisons.size})")
         if (s.estimateComparisons.isEmpty()) {
-            canvas.drawRoundRect(RectF(pad, y, width - pad, y + 72f), 20f, 20f, cardBg)
-            canvas.drawText("No estimates or expenses logged yet.", pad + 24f, y + 44f, labelPaint)
-            y += 96f
+            card.drawEmptyMessage("No estimates or expenses logged yet.")
         } else {
             s.estimateComparisons.forEach { comp ->
-                canvas.drawRoundRect(RectF(pad, y, width - pad, y + 58f), 16f, 16f, cardBg)
-                canvas.drawText(comp.category.displayName, pad + 24f, y + 37f, labelPaint)
-                val rightText = "Est ${fmtMoney(cur, comp.estimatedAmount)}  |  Act ${fmtMoney(cur, comp.actualAmount)}"
-                val rw = smallPaint.measureText(rightText)
-                canvas.drawText(rightText, width - pad - 24f - rw, y + 37f, smallPaint)
-                y += 68f
+                val diffColor = if (comp.difference > 0.01) Color.parseColor("#FB7185") else Color.parseColor("#34D399")
+                val diffText = when {
+                    comp.difference > 0.01 -> "+${fmtMoney(cur, comp.difference)}"
+                    comp.difference < -0.01 -> "-${fmtMoney(cur, -comp.difference)}"
+                    else -> "On budget"
+                }
+                card.drawDetailRow(
+                    titleText = comp.category.displayName,
+                    subText = "Est ${fmtMoney(cur, comp.estimatedAmount)}  •  Actual ${fmtMoney(cur, comp.actualAmount)}",
+                    rightText = diffText,
+                    rightColor = diffColor,
+                    accentHex = if (comp.difference > 0.01) "#FB7185" else "#34D399"
+                )
+                comp.subCategoryComparisons.forEach { sub ->
+                    card.drawDetailRow(
+                        titleText = "  • ${sub.subCategory}",
+                        subText = "Est ${fmtMoney(cur, sub.estimatedAmount)}  •  Actual ${fmtMoney(cur, sub.actualAmount)}",
+                        rightText = fmtMoney(cur, sub.difference),
+                        rightColor = Color.parseColor("#BAE6FD")
+                    )
+                }
             }
         }
 
-        if (payload.budgetItems.isNotEmpty()) {
-            y += 24f
-            canvas.drawText("Top Planned Items", pad, y, sectionTitle)
-            y += 24f
-            payload.budgetItems.take(8).forEach { item ->
-                canvas.drawRoundRect(RectF(pad, y, width - pad, y + 48f), 14f, 14f, cardBg)
-                val label = "${item.title.take(30)} (${formatBudgetDays(payload.tour.startDate, item).take(20)})"
-                canvas.drawText(label, pad + 20f, y + 31f, smallPaint)
-                val costStr = fmtMoney(cur, item.estimatedTotal)
-                val cw = valuePaint.measureText(costStr) * 0.72f
-                val costPaint = Paint(valuePaint).apply { textSize = 22f }
-                canvas.drawText(costStr, width - pad - 20f - cw, y + 31f, costPaint)
-                y += 58f
+        card.drawSpacer(10f)
+        card.drawSectionTitle("All Planned Budget Items (${payload.budgetItems.size})")
+        if (payload.budgetItems.isEmpty()) {
+            card.drawEmptyMessage("No itemized budget entries added yet.")
+        } else {
+            payload.budgetItems.forEach { item ->
+                val daysText = formatBudgetDays(payload.tour.startDate, item)
+                val sub = buildString {
+                    append("${item.category.displayName} • ${item.subCategory}  •  ${formatQty(item.quantity)} ${item.unitLabel} × ${fmtMoney(cur, item.unitCost)}  •  $daysText")
+                    if (!item.placeName.isNullOrBlank()) append("  •  ${item.placeName}")
+                    if (item.notes.isNotBlank()) append("\n${item.notes}")
+                }
+                card.drawDetailRow(
+                    titleText = item.title,
+                    subText = sub,
+                    rightText = fmtMoney(cur, item.estimatedTotal),
+                    rightColor = Color.parseColor("#FBBF24"),
+                    accentHex = "#38BDF8"
+                )
             }
         }
 
-        canvas.drawText("Travel Buddy Budget Report", pad, height - 34f, smallPaint)
-        FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 95, out) }
-        bitmap.recycle()
+        return card.finish()
+    }
+
+    // -------------------------------------------------------------------------
+    // WORD (.docx) GENERATOR
+    // -------------------------------------------------------------------------
+    private fun writeDocx(file: File, payload: BudgetReportPayload) {
+        val cur = payload.tour.currencySymbol
+        val s = payload.summary
+        val blocks = mutableListOf<OfficeDocBuilder.DocBlock>()
+
+        blocks += OfficeDocBuilder.DocBlock.Title("${payload.tour.name} — Budget Report")
+        blocks += OfficeDocBuilder.DocBlock.Subtitle(
+            "${TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate)}  •  ${payload.attendeeCount} attendees  •  ${varianceLabel(cur, s.totalEstimatedCost, s.totalSpend)}"
+        )
+        blocks += OfficeDocBuilder.DocBlock.Heading("Summary")
+        blocks += OfficeDocBuilder.DocBlock.Table(
+            headers = listOf("Metric", "Value ($cur)"),
+            rows = listOf(
+                listOf("Planned Estimate", fmtMoney(cur, s.totalEstimatedCost)),
+                listOf("Planned per Share", fmtMoney(cur, s.perPersonEstimatedCost)),
+                listOf("Actual Spend", fmtMoney(cur, s.totalSpend)),
+                listOf("Actual per Share", fmtMoney(cur, s.perPersonAverage)),
+                listOf("Variance (Act - Est)", fmtMoney(cur, s.totalSpend - s.totalEstimatedCost))
+            )
+        )
+
+        if (s.estimateComparisons.isNotEmpty()) {
+            blocks += OfficeDocBuilder.DocBlock.Heading("Category Comparison")
+            blocks += OfficeDocBuilder.DocBlock.Table(
+                headers = listOf("Category", "Estimated ($cur)", "Actual ($cur)", "Variance ($cur)"),
+                rows = s.estimateComparisons.map { comp ->
+                    listOf(
+                        comp.category.displayName,
+                        fmtMoney(cur, comp.estimatedAmount),
+                        fmtMoney(cur, comp.actualAmount),
+                        fmtMoney(cur, comp.difference)
+                    )
+                }
+            )
+        }
+
+        blocks += OfficeDocBuilder.DocBlock.Heading("Planned Budget Items (${payload.budgetItems.size})")
+        if (payload.budgetItems.isEmpty()) {
+            blocks += OfficeDocBuilder.DocBlock.Paragraph("No itemized budget entries added yet.", colorHex = "64748B")
+        } else {
+            blocks += OfficeDocBuilder.DocBlock.Table(
+                headers = listOf("Item", "Category", "Qty × Unit", "Days", "Total ($cur)"),
+                rows = payload.budgetItems.map { item ->
+                    listOf(
+                        item.title,
+                        "${item.category.displayName} (${item.subCategory})",
+                        "${formatQty(item.quantity)} ${item.unitLabel} × ${fmtMoney(cur, item.unitCost)}",
+                        formatBudgetDays(payload.tour.startDate, item),
+                        fmtMoney(cur, item.estimatedTotal)
+                    )
+                }
+            )
+        }
+        OfficeDocBuilder.writeDocxDocument(file, blocks)
     }
 
     // -------------------------------------------------------------------------

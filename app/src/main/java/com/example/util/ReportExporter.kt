@@ -31,20 +31,30 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+import com.example.domain.model.formatShareWeight
+import com.example.util.OfficeDocBuilder.DocBlock
+import com.example.util.OfficeDocBuilder.PagedCardCanvas
+import kotlin.math.abs
+
 enum class ExportFormat(
     val extension: String,
     val mimeType: String,
     val label: String
 ) {
-    EXCEL(
-        extension = "xlsx",
-        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        label = "Excel (.xlsx)"
-    ),
     PDF(
         extension = "pdf",
         mimeType = "application/pdf",
         label = "PDF Document (.pdf)"
+    ),
+    WORD(
+        extension = "docx",
+        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        label = "Word (.docx)"
+    ),
+    EXCEL(
+        extension = "xlsx",
+        mimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        label = "Excel (.xlsx)"
     ),
     PNG(
         extension = "png",
@@ -73,44 +83,45 @@ object ReportExporter {
     }
 
     private fun sanitizeFileName(name: String): String {
-        return name.lowercase(Locale.US)
-            .replace(Regex("[^a-z0-9]+"), "_")
-            .trim('_')
-            .ifBlank { "travel_buddy_report" }
+        return OfficeDocBuilder.sanitizeFileName(name, "travel_buddy_report")
     }
 
-    suspend fun generateReportFile(
+    suspend fun generateReportFiles(
         context: Context,
         format: ExportFormat,
         payload: TourReportPayload
-    ): File = withContext(Dispatchers.IO) {
+    ): List<File> = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val baseName = "${sanitizeFileName(payload.tour.name)}_report"
+        if (format == ExportFormat.PNG) {
+            return@withContext writePngPages(dir, baseName, payload)
+        }
         val outFile = File(dir, "$baseName.${format.extension}")
         when (format) {
             ExportFormat.PDF -> writePdf(outFile, payload)
-            ExportFormat.PNG -> writePng(outFile, payload)
+            ExportFormat.WORD -> writeDocx(outFile, payload)
             ExportFormat.EXCEL -> writeXlsx(outFile, payload)
+            ExportFormat.PNG -> Unit
         }
-        outFile
+        listOf(outFile)
     }
 
     fun getShareUri(context: Context, file: File): Uri {
-        return FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
+        return OfficeDocBuilder.getShareUri(context, file)
     }
 
-    fun buildShareIntent(context: Context, file: File, format: ExportFormat, tourName: String): Intent {
-        val uri = getShareUri(context, file)
-        return Intent(Intent.ACTION_SEND).apply {
-            type = format.mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "$tourName — Travel Buddy Report")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+    fun buildShareIntent(
+        context: Context,
+        files: List<File>,
+        format: ExportFormat,
+        tourName: String
+    ): Intent {
+        return OfficeDocBuilder.buildShareIntent(
+            context = context,
+            files = files,
+            mimeType = format.mimeType,
+            subject = "$tourName — Travel Buddy Report"
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -426,203 +437,372 @@ object ReportExporter {
     }
 
     // -------------------------------------------------------------------------
-    // PNG VISUAL INFOGRAPHIC GENERATOR
+    // FULL MULTI-PAGE PNG VISUAL REPORT GENERATOR (1080 × 1520 pages)
     // -------------------------------------------------------------------------
-    private fun writePng(file: File, payload: TourReportPayload) {
-        val width = 1080
-        val ledgerCount = payload.summary.attendeeLedgers.size.coerceAtLeast(1)
-        val catCount = payload.summary.categoryBreakdowns.size.coerceAtLeast(1)
-        val settleCount = payload.summary.settlements.size
-        val height = (620 + catCount * 64 + ledgerCount * 76 + settleCount * 52).coerceIn(1100, 2800)
-
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-
-        // Deep twilight ocean gradient backdrop
-        val bgPaint = Paint().apply {
-            shader = LinearGradient(
-                0f, 0f, width.toFloat(), height.toFloat(),
-                intArrayOf(
-                    Color.parseColor("#091526"),
-                    Color.parseColor("#0F2744"),
-                    Color.parseColor("#133A5C")
-                ),
-                null,
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-        // Subtle luminous aurora orbs
-        val orbPaint1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(48, 56, 189, 248)
-        }
-        canvas.drawCircle(width * 0.85f, 160f, 240f, orbPaint1)
-        val orbPaint2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(38, 52, 211, 153)
-        }
-        canvas.drawCircle(140f, height * 0.65f, 260f, orbPaint2)
-
-        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(34, 255, 255, 255)
-        }
-        val glassBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = Color.argb(80, 255, 255, 255)
-        }
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 44f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#BAE6FD")
-            textSize = 24f
-        }
-        val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
-            textSize = 26f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 24f
-        }
-        val boldValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 26f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
+    private fun writePngPages(dir: File, baseName: String, payload: TourReportPayload): List<File> {
         val cur = payload.tour.currencySymbol
         val summary = payload.summary
-        val pad = 48f
-        var y = 64f
-
-        canvas.drawText("TRIP BUDDY • TOUR REPORT", pad, y, subPaint)
-        y += 54f
-        canvas.drawText(payload.tour.name, pad, y, titlePaint)
-        y += 38f
-        canvas.drawText(
-            TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate),
-            pad,
-            y,
-            subPaint
+        val routeLine = buildString {
+            append(TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate))
+            if (payload.tour.startingPoint.isNotBlank() || payload.tour.endingPoint.isNotBlank()) {
+                append("  •  ${payload.tour.startingPoint.ifBlank { "Start" }} → ${payload.tour.endingPoint.ifBlank { "End" }}")
+            }
+        }
+        val card = PagedCardCanvas(
+            dir = dir,
+            baseName = baseName,
+            eyebrow = "TRAVEL BUDDY • TOUR REPORT",
+            title = payload.tour.name,
+            subtitle = routeLine,
+            footerLabel = "Travel Buddy • Tour Report"
         )
-        y += 40f
 
-        // Hero KPI Frosted Panel
-        val hasEst = summary.totalEstimatedCost > 0.0
-        val kpiHeight = if (hasEst) 182f else 148f
-        val kpiRect = RectF(pad, y, width - pad, y + kpiHeight)
-        canvas.drawRoundRect(kpiRect, 28f, 28f, glassFill)
-        canvas.drawRoundRect(kpiRect, 28f, 28f, glassBorder)
-        canvas.drawText("TOTAL TOUR SPEND", pad + 32f, y + 48f, subPaint)
-        canvas.drawText(fmtMoney(cur, summary.totalSpend), pad + 32f, y + 108f, titlePaint)
-        canvas.drawText("AVG / PERSON", width / 2f + 20f, y + 48f, subPaint)
-        canvas.drawText(fmtMoney(cur, summary.perPersonAverage), width / 2f + 20f, y + 108f, titlePaint)
-        if (hasEst) {
-            val diff = summary.totalSpend - summary.totalEstimatedCost
-            val statusStr = if (diff > 0.01) "+${fmtMoney(cur, diff)} over est." else "${fmtMoney(cur, -diff)} under est."
-            canvas.drawText(
-                "ESTIMATE: ${fmtMoney(cur, summary.totalEstimatedCost)}   •   $statusStr",
-                pad + 32f,
-                y + 154f,
-                subPaint
-            )
-        }
-        y += kpiHeight + 32f
-
-        // Category Breakdown Glass Panel
-        val catHeight = 96f + catCount * 62f
-        val catRect = RectF(pad, y, width - pad, y + catHeight)
-        canvas.drawRoundRect(catRect, 28f, 28f, glassFill)
-        canvas.drawRoundRect(catRect, 28f, 28f, glassBorder)
-        canvas.drawText("CATEGORY BREAKDOWN", pad + 28f, y + 48f, sectionPaint)
-
-        val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 255, 255, 255) }
-        val barColors = listOf("#38BDF8", "#34D399", "#FBBF24", "#FB7185", "#A78BFA", "#A3E635", "#2DD4BF")
-        var cy = y + 92f
-        summary.categoryBreakdowns.forEachIndexed { idx, cat ->
-            canvas.drawText(cat.category.displayName, pad + 28f, cy, labelPaint)
-            val rightText = "${fmtMoney(cur, cat.totalAmount)} (${(cat.percentage * 100).toInt()}%)"
-            val tw = boldValPaint.measureText(rightText)
-            canvas.drawText(rightText, width - pad - 28f - tw, cy, boldValPaint)
-            val barRect = RectF(pad + 28f, cy + 12f, width - pad - 28f, cy + 26f)
-            canvas.drawRoundRect(barRect, 8f, 8f, barBgPaint)
-            val fillWidth = (barRect.width() * cat.percentage).coerceAtLeast(12f)
-            val barFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor(barColors[idx % barColors.size])
+        val kpis = buildList {
+            add(Triple("Total Tour Spend", fmtMoney(cur, summary.totalSpend), "${payload.expenses.size} expenses logged"))
+            add(Triple("Avg / Share", fmtMoney(cur, summary.perPersonAverage), "${summary.attendeeLedgers.size} attendees"))
+            if (summary.totalEstimatedCost > 0.0) {
+                val diff = summary.totalSpend - summary.totalEstimatedCost
+                val statusStr = if (diff > 0.01) "+${fmtMoney(cur, diff)} over est." else "${fmtMoney(cur, -diff)} under est."
+                add(Triple("Planned Estimate", fmtMoney(cur, summary.totalEstimatedCost), statusStr))
             }
-            canvas.drawRoundRect(
-                RectF(barRect.left, barRect.top, barRect.left + fillWidth, barRect.bottom),
-                8f,
-                8f,
-                barFill
-            )
-            cy += 62f
-        }
-        y += catHeight + 28f
-
-        // Attendee Balances Glass Panel
-        val ledHeight = 96f + ledgerCount * 72f
-        val ledRect = RectF(pad, y, width - pad, y + ledHeight)
-        canvas.drawRoundRect(ledRect, 28f, 28f, glassFill)
-        canvas.drawRoundRect(ledRect, 28f, 28f, glassBorder)
-        canvas.drawText("ATTENDEE LEDGER & NET SPLIT", pad + 28f, y + 48f, sectionPaint)
-
-        var ly = y + 98f
-        summary.attendeeLedgers.forEach { ledger ->
-            canvas.drawText(ledger.attendee.name, pad + 28f, ly, boldValPaint)
-            canvas.drawText(
-                "Paid ${fmtMoney(cur, ledger.totalContributed)}  •  Share ${fmtMoney(cur, ledger.totalFairShare)}",
-                pad + 28f,
-                ly + 28f,
-                subPaint
-            )
-            val netText = when {
-                ledger.netBalance > 0.01 -> "+${fmtMoney(cur, ledger.netBalance)}"
-                ledger.netBalance < -0.01 -> "-${fmtMoney(cur, -ledger.netBalance)}"
-                else -> "Settled"
+            if (summary.totalPoolDeposited > 0.0 || summary.totalPoolSpent > 0.0) {
+                add(Triple("Shared Pool Balance", fmtMoney(cur, summary.unspentPoolBalance), "Deposited ${fmtMoney(cur, summary.totalPoolDeposited)}"))
             }
-            val netPaint = Paint(boldValPaint).apply {
-                color = when {
+        }
+        card.drawKpiGrid(kpis, columns = 2)
+
+        // Category breakdown
+        card.drawSectionTitle("Category Breakdown")
+        if (summary.categoryBreakdowns.isEmpty()) {
+            card.drawEmptyMessage("No categorized spending recorded yet.")
+        } else {
+            val barColors = listOf("#38BDF8", "#34D399", "#FBBF24", "#FB7185", "#A78BFA", "#A3E635", "#2DD4BF")
+            summary.categoryBreakdowns.forEachIndexed { idx, cat ->
+                card.drawProgressRow(
+                    label = cat.category.displayName,
+                    rightLabel = "${fmtMoney(cur, cat.totalAmount)} (${(cat.percentage * 100).toInt()}%)",
+                    percentage = cat.percentage,
+                    barColorHex = barColors[idx % barColors.size]
+                )
+            }
+        }
+
+        // Attendee Ledgers & Split
+        card.drawSpacer(10f)
+        card.drawSectionTitle("Attendee Ledger & Net Split")
+        if (summary.attendeeLedgers.isEmpty()) {
+            card.drawEmptyMessage("No attendees added yet.")
+        } else {
+            summary.attendeeLedgers.forEach { ledger ->
+                val netText = when {
+                    ledger.netBalance > 0.01 -> "+${fmtMoney(cur, ledger.netBalance)}"
+                    ledger.netBalance < -0.01 -> "-${fmtMoney(cur, -ledger.netBalance)}"
+                    else -> "Settled"
+                }
+                val netColor = when {
                     ledger.netBalance > 0.01 -> Color.parseColor("#34D399")
                     ledger.netBalance < -0.01 -> Color.parseColor("#FB7185")
                     else -> Color.parseColor("#BAE6FD")
                 }
-            }
-            val ntw = netPaint.measureText(netText)
-            canvas.drawText(netText, width - pad - 28f - ntw, ly + 10f, netPaint)
-            ly += 72f
-        }
-        y += ledHeight + 28f
-
-        // Settlements Panel
-        if (summary.settlements.isNotEmpty()) {
-            val sHeight = 84f + settleCount * 48f
-            val sRect = RectF(pad, y, width - pad, y + sHeight)
-            canvas.drawRoundRect(sRect, 28f, 28f, glassFill)
-            canvas.drawRoundRect(sRect, 28f, 28f, glassBorder)
-            canvas.drawText("SETTLEMENT TRANSFERS", pad + 28f, y + 46f, sectionPaint)
-            var sy = y + 90f
-            summary.settlements.forEach { tr ->
-                canvas.drawText(
-                    "${tr.fromAttendee.name}  →  ${tr.toAttendee.name}   ${fmtMoney(cur, tr.amount)}",
-                    pad + 28f,
-                    sy,
-                    boldValPaint
+                val shareTag = if (abs(ledger.attendee.shareWeight - 1.0) > 0.001) {
+                    " (${formatShareWeight(ledger.attendee.shareWeight)} shares)"
+                } else ""
+                card.drawDetailRow(
+                    titleText = "${ledger.attendee.name}$shareTag",
+                    subText = "Paid ${fmtMoney(cur, ledger.totalContributed)}  •  Pool ${fmtMoney(cur, ledger.poolDeposits)}  •  Fair Share ${fmtMoney(cur, ledger.totalFairShare)}",
+                    rightText = netText,
+                    rightColor = netColor,
+                    accentHex = "#38BDF8"
                 )
-                sy += 48f
             }
         }
 
-        FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        // Settlement Transfers
+        if (summary.settlements.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Settlement Transfers (${summary.settlements.size})")
+            summary.settlements.forEach { tr ->
+                card.drawDetailRow(
+                    titleText = "${tr.fromAttendee.name}  →  ${tr.toAttendee.name}",
+                    subText = "Suggested transfer to settle balances",
+                    rightText = fmtMoney(cur, tr.amount),
+                    rightColor = Color.parseColor("#FBBF24"),
+                    accentHex = "#FBBF24"
+                )
+            }
         }
-        bitmap.recycle()
+
+        // Full Expenses Log
+        card.drawSpacer(10f)
+        card.drawSectionTitle("Expenses Log (${payload.expenses.size})")
+        if (payload.expenses.isEmpty()) {
+            card.drawEmptyMessage("No expenses logged yet.")
+        } else {
+            payload.expenses.forEach { exp ->
+                val dayLabel = TripDateUtil.formatDayLabels(payload.tour.startDate, exp.effectiveDayOffsets)
+                val paidBy = if (exp.paidFromPool) "Shared Pool"
+                else exp.payers.joinToString(", ") { it.attendeeName }.ifBlank { "—" }
+                val sub = buildString {
+                    append("${exp.category.displayName} • ${exp.subCategory}  •  $dayLabel  •  Paid by: $paidBy")
+                    if (!exp.placeName.isNullOrBlank()) append("  •  ${exp.placeName}")
+                    if (exp.notes.isNotBlank()) append("\n${exp.notes}")
+                }
+                card.drawDetailRow(
+                    titleText = exp.title,
+                    subText = sub,
+                    rightText = fmtMoney(cur, exp.totalAmount),
+                    rightColor = Color.WHITE,
+                    accentHex = "#34D399"
+                )
+            }
+        }
+
+        // Pool Deposits & Direct Transfers
+        if (payload.contributions.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Pool Deposits & Transfers (${payload.contributions.size})")
+            payload.contributions.forEach { tr ->
+                val target = tr.toAttendeeName ?: "Shared Tour Pool"
+                card.drawDetailRow(
+                    titleText = "${tr.fromAttendeeName}  →  $target",
+                    subText = tr.note.ifBlank { "Day ${tr.dayOffset + 1}" },
+                    rightText = fmtMoney(cur, tr.amount),
+                    rightColor = Color.parseColor("#7DD3FC"),
+                    accentHex = "#A78BFA"
+                )
+            }
+        }
+
+        // Visiting Places
+        if (payload.places.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Visiting Places (${payload.places.size})")
+            payload.places.forEach { place ->
+                val days = if (place.startDayOffset == place.endDayOffset) {
+                    "Day ${place.startDayOffset + 1}"
+                } else {
+                    "Days ${place.startDayOffset + 1}–${place.endDayOffset + 1}"
+                }
+                card.drawDetailRow(
+                    titleText = place.name,
+                    subText = place.notes.ifBlank { null },
+                    rightText = days,
+                    rightColor = Color.parseColor("#BAE6FD"),
+                    accentHex = "#2DD4BF"
+                )
+            }
+        }
+
+        // Itinerary Schedule
+        if (payload.itinerary.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Itinerary Stops (${payload.itinerary.size})")
+            payload.itinerary.forEach { item ->
+                val sub = buildString {
+                    append("Day ${item.dayOffset + 1}")
+                    if (item.timeLabel.isNotBlank()) append("  •  ${item.timeLabel}")
+                    if (!item.placeName.isNullOrBlank()) append("  •  ${item.placeName}")
+                    if (item.notes.isNotBlank()) append("\n${item.notes}")
+                }
+                val right = if (item.estimatedCost > 0.0) fmtMoney(cur, item.estimatedCost) else null
+                card.drawDetailRow(
+                    titleText = item.title,
+                    subText = sub,
+                    rightText = right,
+                    rightColor = Color.parseColor("#BAE6FD"),
+                    accentHex = "#38BDF8"
+                )
+            }
+        }
+
+        // Budget Estimates
+        if (payload.budgetItems.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Planned Budget Items (${payload.budgetItems.size})")
+            payload.budgetItems.forEach { b ->
+                val days = b.effectiveDayOffsets.takeIf { it.isNotEmpty() }
+                    ?.let { TripDateUtil.formatDayLabels(payload.tour.startDate, it) }
+                    ?: "Whole Trip"
+                card.drawDetailRow(
+                    titleText = b.title,
+                    subText = "${b.category.displayName} • ${b.subCategory}  •  $days",
+                    rightText = fmtMoney(cur, b.estimatedTotal),
+                    rightColor = Color.parseColor("#FBBF24"),
+                    accentHex = "#FBBF24"
+                )
+            }
+        }
+
+        // Checklists
+        val todoItems = payload.checklists.filter { it.type == ChecklistType.TODO }
+        val shopItems = payload.checklists.filter { it.type == ChecklistType.SHOPPING }
+        if (todoItems.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("To-Do List (${todoItems.count { it.isCompleted }}/${todoItems.size})")
+            todoItems.forEach { item ->
+                val meta = buildList {
+                    if (item.categoryTag.isNotBlank()) add(item.categoryTag)
+                    if (!item.assignedAttendeeName.isNullOrBlank()) add(item.assignedAttendeeName)
+                }.joinToString("  •  ").ifBlank { null }
+                card.drawCheckboxRow(item.isCompleted, item.title, meta)
+            }
+        }
+        if (shopItems.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Shopping List (${shopItems.count { it.isCompleted }}/${shopItems.size})")
+            shopItems.forEach { item ->
+                val meta = buildList {
+                    if (item.categoryTag.isNotBlank()) add(item.categoryTag)
+                    if (item.quantity.isNotBlank()) add("Qty: ${item.quantity}")
+                    if (!item.assignedAttendeeName.isNullOrBlank()) add(item.assignedAttendeeName)
+                }.joinToString("  •  ").ifBlank { null }
+                card.drawCheckboxRow(item.isCompleted, item.title, meta)
+            }
+        }
+
+        // Notes
+        if (payload.notes.isNotEmpty()) {
+            card.drawSpacer(10f)
+            card.drawSectionTitle("Trip Notes (${payload.notes.size})")
+            payload.notes.forEach { n ->
+                card.drawTextCard(
+                    heading = n.title,
+                    body = n.content.ifBlank { "(Empty note)" },
+                    badge = if (n.isPinned) "Pinned" else null,
+                    accentHex = "#A78BFA"
+                )
+            }
+        }
+
+        return card.finish()
+    }
+
+    // -------------------------------------------------------------------------
+    // WORD (.docx) GENERATOR
+    // -------------------------------------------------------------------------
+    private fun writeDocx(file: File, payload: TourReportPayload) {
+        val cur = payload.tour.currencySymbol
+        val s = payload.summary
+        val blocks = mutableListOf<DocBlock>()
+
+        blocks += DocBlock.Title("${payload.tour.name} — Tour Report")
+        val routeLine = buildString {
+            append(TripDateUtil.formatDateRange(payload.tour.startDate, payload.tour.endDate))
+            if (payload.tour.startingPoint.isNotBlank() || payload.tour.endingPoint.isNotBlank()) {
+                append("  •  ${payload.tour.startingPoint.ifBlank { "Start" }} → ${payload.tour.endingPoint.ifBlank { "End" }}")
+            }
+        }
+        blocks += DocBlock.Subtitle(routeLine)
+
+        blocks += DocBlock.Heading("Summary")
+        blocks += DocBlock.Table(
+            headers = listOf("Metric", "Amount ($cur)"),
+            rows = listOf(
+                listOf("Total Tour Spend", fmtMoney(cur, s.totalSpend)),
+                listOf("Average per Share", fmtMoney(cur, s.perPersonAverage)),
+                listOf("Total Planned Estimate", fmtMoney(cur, s.totalEstimatedCost)),
+                listOf("Total Pool Deposited", fmtMoney(cur, s.totalPoolDeposited)),
+                listOf("Unspent Pool Balance", fmtMoney(cur, s.unspentPoolBalance))
+            )
+        )
+
+        if (s.categoryBreakdowns.isNotEmpty()) {
+            blocks += DocBlock.Heading("Category Breakdown")
+            blocks += DocBlock.Table(
+                headers = listOf("Category", "Amount ($cur)", "Share"),
+                rows = s.categoryBreakdowns.map { cat ->
+                    listOf(cat.category.displayName, fmtMoney(cur, cat.totalAmount), "${(cat.percentage * 100).toInt()}%")
+                }
+            )
+        }
+
+        blocks += DocBlock.Heading("Attendee Ledgers & Split")
+        blocks += DocBlock.Table(
+            headers = listOf("Attendee", "Shares", "Paid", "Pool", "Fair Share", "Net"),
+            rows = s.attendeeLedgers.map { led ->
+                val netStr = when {
+                    led.netBalance > 0.01 -> "+${fmtMoney(cur, led.netBalance)}"
+                    led.netBalance < -0.01 -> "-${fmtMoney(cur, -led.netBalance)}"
+                    else -> "Settled"
+                }
+                listOf(
+                    led.attendee.name,
+                    formatShareWeight(led.attendee.shareWeight),
+                    fmtMoney(cur, led.directExpensePaid),
+                    fmtMoney(cur, led.poolDeposits),
+                    fmtMoney(cur, led.totalFairShare),
+                    netStr
+                )
+            }
+        )
+
+        if (s.settlements.isNotEmpty()) {
+            blocks += DocBlock.Heading("Settlement Transfers")
+            s.settlements.forEach { tr ->
+                blocks += DocBlock.Bullet("${tr.fromAttendee.name} → ${tr.toAttendee.name}", fmtMoney(cur, tr.amount))
+            }
+        }
+
+        if (payload.expenses.isNotEmpty()) {
+            blocks += DocBlock.Heading("Expenses (${payload.expenses.size})")
+            blocks += DocBlock.Table(
+                headers = listOf("Day", "Title", "Category", "Paid By", "Amount ($cur)"),
+                rows = payload.expenses.map { exp ->
+                    val paidBy = if (exp.paidFromPool) "Shared Pool" else exp.payers.joinToString(", ") { it.attendeeName }
+                    listOf(
+                        TripDateUtil.formatDayLabels(payload.tour.startDate, exp.effectiveDayOffsets),
+                        exp.title,
+                        "${exp.category.displayName} (${exp.subCategory})",
+                        paidBy,
+                        fmtMoney(cur, exp.totalAmount)
+                    )
+                }
+            )
+        }
+
+        if (payload.places.isNotEmpty()) {
+            blocks += DocBlock.Heading("Visiting Places (${payload.places.size})")
+            blocks += DocBlock.Table(
+                headers = listOf("Place", "Days", "Notes"),
+                rows = payload.places.map { p ->
+                    listOf(p.name, "Day ${p.startDayOffset + 1}–${p.endDayOffset + 1}", p.notes.ifBlank { "-" })
+                }
+            )
+        }
+
+        if (payload.itinerary.isNotEmpty()) {
+            blocks += DocBlock.Heading("Itinerary (${payload.itinerary.size})")
+            blocks += DocBlock.Table(
+                headers = listOf("Day", "Time", "Activity", "Place"),
+                rows = payload.itinerary.map { item ->
+                    listOf("Day ${item.dayOffset + 1}", item.timeLabel.ifBlank { "-" }, item.title, item.placeName ?: "-")
+                }
+            )
+        }
+
+        if (payload.checklists.isNotEmpty()) {
+            blocks += DocBlock.Heading("Checklists (${payload.checklists.size})")
+            blocks += DocBlock.Table(
+                headers = listOf("List", "Status", "Item", "Assigned To"),
+                rows = payload.checklists.map { c ->
+                    listOf(
+                        c.type.displayName,
+                        if (c.isCompleted) "Done" else "Pending",
+                        c.title,
+                        c.assignedAttendeeName ?: "Anyone"
+                    )
+                }
+            )
+        }
+
+        if (payload.notes.isNotEmpty()) {
+            blocks += DocBlock.Heading("Trip Notes (${payload.notes.size})")
+            payload.notes.forEach { n ->
+                blocks += DocBlock.Bullet(n.title, n.content.ifBlank { "(Empty)" })
+            }
+        }
+
+        OfficeDocBuilder.writeDocxDocument(file, blocks)
     }
 
     // -------------------------------------------------------------------------

@@ -56,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -139,6 +140,7 @@ fun DashboardScreen(
     onNavigateToNotes: () -> Unit,
     onImportBackup: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onShareExpensesAndLedger: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (activeTour == null) {
@@ -168,51 +170,48 @@ fun DashboardScreen(
                 tintColor = IceCyan,
                 contentPadding = 18.dp
             ) {
-                // Zone 1: Tour Header & Quick Action Pills
+                // Zone 1: Top Action Bar (Tours pill + Settings & Share) + Tour Title
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeTour.name,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        onClick = onOpenTourSwitcher,
+                        shape = RoundedCornerShape(50),
+                        color = GlassSubtleFill,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderDim),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("switch_tour_button")
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(IceCyan.copy(alpha = 0.14f))
-                                .border(1.dp, IceCyan.copy(alpha = 0.28f), RoundedCornerShape(50))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CalendarToday,
+                                imageVector = Icons.Rounded.Home,
                                 contentDescription = null,
                                 tint = IceCyan,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = TripDateUtil.formatDateRange(activeTour.startDate, activeTour.endDate),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = IceCyan,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Tours",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(
-                            onClick = onOpenTourSwitcher,
-                            modifier = Modifier.testTag("switch_tour_button")
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("dashboard_settings_button")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -223,10 +222,10 @@ fun DashboardScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = "Home & tours",
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
                                     tint = TextPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
@@ -250,6 +249,43 @@ fun DashboardScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = activeTour.name,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(IceCyan.copy(alpha = 0.14f))
+                            .border(1.dp, IceCyan.copy(alpha = 0.28f), RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = null,
+                            tint = IceCyan,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = TripDateUtil.formatDateRange(activeTour.startDate, activeTour.endDate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IceCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -837,16 +873,44 @@ fun DashboardScreen(
         // Attendee Contributions & Auto Cost Split
         item {
             FrostedGlassCard(contentPadding = 16.dp) {
-                Text(
-                    text = "Attendee Contributions & Split",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "Calculated from individual payments, pool deposits & expense shares",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextMuted
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Attendee Contributions & Split",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Calculated from individual payments, pool deposits & expense shares",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted
+                        )
+                    }
+                    IconButton(
+                        onClick = onShareExpensesAndLedger,
+                        modifier = Modifier.testTag("share_ledgers_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(IceCyan.copy(alpha = 0.14f))
+                                .border(1.dp, IceCyan.copy(alpha = 0.36f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share expenses and ledgers",
+                                tint = IceCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 if (summary.attendeeLedgers.isEmpty()) {
                     Text(

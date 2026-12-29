@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -92,6 +93,7 @@ fun ExpensesScreen(
     onAddContribution: () -> Unit,
     onDeleteContribution: (Long) -> Unit,
     onOpenExport: () -> Unit,
+    onShareExpensesAndLedger: () -> Unit = onOpenExport,
     modifier: Modifier = Modifier
 ) {
     if (activeTour == null) {
@@ -140,22 +142,44 @@ fun ExpensesScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = onOpenExport) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(IceCyan.copy(alpha = 0.16f))
-                        .border(1.dp, IceCyan.copy(alpha = 0.40f), CircleShape),
-                    contentAlignment = Alignment.Center
+            Spacer(modifier = Modifier.width(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onShareExpensesAndLedger,
+                    modifier = Modifier.testTag("share_expenses_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Export report",
-                        tint = IceCyan,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(AuroraMint.copy(alpha = 0.16f))
+                            .border(1.dp, AuroraMint.copy(alpha = 0.40f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share expenses and ledgers",
+                            tint = AuroraMint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onOpenExport) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(IceCyan.copy(alpha = 0.16f))
+                            .border(1.dp, IceCyan.copy(alpha = 0.40f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Export full tour report",
+                            tint = IceCyan,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
         }
